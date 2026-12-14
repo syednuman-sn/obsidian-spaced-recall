@@ -1,11 +1,10 @@
 {
-	"id": "sample-plugin",
-	"name": "Sample Plugin",
-	"version": "1.0.0",
-	"minAppVersion": "1.0.0",
-	"description": "Demonstrates some of the capabilities of the Obsidian API.",
-	"author": "Obsidian",
-	"authorUrl": "https://obsidian.md",
-	"fundingUrl": "https://obsidian.md/pricing",
+	"id": "spaced-recall",
+	"name": "Spaced Recall",
+	"version": "0.0.1",
+	"minAppVersion": "1.5.0",
+	"description": "Review flashcards from your notes with FSRS spaced repetition scheduling.",
+	"author": "Syed Numan",
+	"authorUrl": "https://github.com/syednumanchawoo",
 	"isDesktopOnly": false
 }

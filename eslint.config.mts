@@ -6,6 +6,7 @@ export default defineConfig(
 	globalIgnores([
 		'node_modules',
 		'dist',
+		'coverage',
 		'esbuild.config.mjs',
 		'version-bump.mjs',
 		'versions.json',
@@ -29,4 +30,40 @@ export default defineConfig(
 		},
 	},
 	...obsidianmd.configs.recommended,
+	// Stricter than the recommended preset, to match the community plugin
+	// review guidelines. Lint runs with --max-warnings 0 so warnings fail CI.
+	{
+		files: ['src/**/*.ts'],
+		rules: {
+			// Never ship default hotkeys; users assign their own.
+			'obsidianmd/commands/no-default-hotkeys': 'error',
+			// Build DOM with createEl/setText, never raw HTML strings.
+			'no-restricted-properties': [
+				'error',
+				{ property: 'innerHTML', message: 'Use createEl/createDiv/setText instead of innerHTML.' },
+				{ property: 'outerHTML', message: 'Use createEl/createDiv/setText instead of outerHTML.' },
+				{ property: 'insertAdjacentHTML', message: 'Use createEl/createDiv instead of insertAdjacentHTML.' },
+			],
+			'no-restricted-syntax': [
+				'error',
+				{
+					selector: "CallExpression[callee.property.name='addEventListener']",
+					message: 'Use this.registerDomEvent (or a Component) so listeners are removed on unload.',
+				},
+				{
+					selector: "CallExpression[callee.name=/^set(Interval|Timeout)$/]",
+					message: 'Use window.setInterval wrapped in this.registerInterval, or window.setTimeout with cleanup.',
+				},
+			],
+			'no-console': ['error', { allow: ['warn', 'error', 'debug'] }],
+			'@typescript-eslint/no-floating-promises': 'error',
+		},
+	},
+	// Tests and tool config run in Node, never in Obsidian.
+	{
+		files: ['tests/**/*.ts', 'vitest.config.ts'],
+		rules: {
+			'obsidianmd/no-nodejs-modules': 'off',
+		},
+	},
 );

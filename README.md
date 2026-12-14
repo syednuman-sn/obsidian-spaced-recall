@@ -1,108 +1,57 @@
-# Obsidian Sample Plugin
+# Spaced Recall
 
-This is a sample plugin for Obsidian (https://obsidian.md).
+Spaced repetition for [Obsidian](https://obsidian.md), scheduled with [FSRS](https://github.com/open-spaced-repetition/ts-fsrs).
 
-This project uses TypeScript to provide type checking and documentation.
-The repo depends on the latest plugin API (obsidian.d.ts) in TypeScript Definition format, which contains TSDoc comments describing what it does.
+> **Status: early development.** This plugin does nothing useful yet. Follow the roadmap below.
 
-This sample plugin demonstrates some of the basic functionality the plugin API can do.
+## Features (planned)
 
-- Adds a ribbon icon, which shows a Notice when clicked.
-- Adds a command "Open modal (simple)" which opens a Modal.
-- Adds a plugin setting tab to the settings page.
-- Registers a global click event and outputs a Notice on click.
-- Registers a global interval which logs 'setInterval' to the console.
+- Flashcards written inline in your notes (`;;` basic, `;;;` reversed), as callouts (`[!question]` / `[!answer]`), or whole notes as cards.
+- FSRS scheduling with personal weights.
+- Review state stored in sync-safe, per-device log files, keyed by block IDs, so your notes stay clean.
+- Decks built from tags and folders, which you can turn on and off.
+- A keyboard-driven review pane that can jump straight to the card's block in its note.
+- Statistics, leech detection, and migration from the existing Spaced Repetition plugin.
 
-## First time developing plugins?
+## Roadmap
 
-Quick starting guide for new plugin devs:
+| Phase | Scope |
+| --- | --- |
+| 0 | Foundation: tooling, lint, tests, release workflow |
+| 1 | Card parsing and storage |
+| 2 | FSRS scheduling |
+| 3 | Review pane |
+| 4 | Decks |
+| 5 | Dashboard, statistics, leeches, migration |
+| 6 | Documentation, beta via BRAT, community plugin submission |
 
-- Check if [someone already developed a plugin for what you want](https://obsidian.md/plugins)! There might be an existing plugin similar enough that you can partner up with.
-- Make a copy of this repo as a template with the "Use this template" button (login to GitHub if you don't see it).
-- Clone your repo to a local development folder. For convenience, you can place this folder in your `.obsidian/plugins/your-plugin-name` folder.
-- Install NodeJS, then run `npm i` in the command line under your repo folder.
-- Run `npm run dev` to compile your plugin from `src/main.ts` to `main.js`.
-- Make changes to `src/main.ts` (or create new `.ts` files). Those changes should be automatically compiled into `main.js`.
-- Reload Obsidian to load the new version of your plugin.
-- Enable plugin in settings window.
-- For updates to the Obsidian API run `npm update` in the command line under your repo folder.
+## Installation
 
-## Releasing new releases
+Not yet in the community plugin list. Once beta releases exist you can install with [BRAT](https://github.com/TfTHacker/obsidian42-brat).
 
-- Update your `manifest.json` with your new version number, such as `1.0.1`, and the minimum Obsidian version required for your latest release.
-- Update your `versions.json` file with `"new-plugin-version": "minimum-obsidian-version"` so older versions of Obsidian can download an older version of your plugin that's compatible.
-- Create new GitHub release using your new version number as the "Tag version". Use the exact version number, don't include a prefix `v`. See here for an example: https://github.com/obsidianmd/obsidian-sample-plugin/releases
-- Upload the files `manifest.json`, `main.js`, `styles.css` as binary attachments. Note: The manifest.json file must be in two places, first the root path of your repository and also in the release.
-- Publish the release.
+Manual install: copy `main.js`, `manifest.json` and `styles.css` from a [release](https://github.com/syednumanchawoo/obsidian-spaced-recall/releases) into `<vault>/.obsidian/plugins/spaced-recall/`, then enable the plugin under **Settings → Community plugins**.
 
-> You can simplify the version bump process by running `npm version patch`, `npm version minor` or `npm version major` after updating `minAppVersion` manually in `manifest.json`.
-> The command will bump version in `manifest.json` and `package.json`, and add the entry for the new version to `versions.json`
+## Development
 
-## Adding your plugin to the community plugin list
+Requires Node.js 22 or later.
 
-- Check the [plugin guidelines](https://docs.obsidian.md/Plugins/Releasing/Plugin+guidelines).
-- Publish an initial version.
-- Make sure you have a `README.md` file in the root of your repo.
-- Make a pull request at https://github.com/obsidianmd/obsidian-releases to add your plugin.
-
-## How to use
-
-- Clone this repo.
-- Make sure your NodeJS is at least v18 (`node --version`).
-- `npm i` to install dependencies.
-- `npm run dev` to start compilation in watch mode.
-
-## Manually installing the plugin
-
-- Copy over `main.js`, `styles.css`, `manifest.json` to your vault `VaultFolder/.obsidian/plugins/your-plugin-id/`.
-
-## Improve code quality with eslint
-
-- [ESLint](https://eslint.org/) is a tool that analyzes your code to quickly find problems. You can run ESLint against your plugin to find common bugs and ways to improve your code.
-- This project already has eslint preconfigured, you can invoke a check by running`npm run lint`
-- Together with a custom eslint [plugin](https://github.com/obsidianmd/eslint-plugin) for Obsidan specific code guidelines.
-- A GitHub action is preconfigured to automatically lint every commit on all branches.
-
-## Document your code with TSDoc
-
-- The sample code documents its classes, functions and settings with [TSDoc](https://tsdoc.org/) comments (`/** ... */`).
-- Your editor shows these comments when you hover over a name or pick it from autocomplete, the same way it shows the documentation in `obsidian.d.ts`.
-- You can document your own code the same way if you like. It is optional, and most helpful where a name alone does not explain what something does.
-
-## Funding URL
-
-You can include funding URLs where people who use your plugin can financially support it.
-
-The simple way is to set the `fundingUrl` field to your link in your `manifest.json` file:
-
-```json
-{
-	"fundingUrl": "https://buymeacoffee.com"
-}
+```bash
+npm install
+npm run dev      # rebuild main.js on change
+npm run lint     # ESLint with Obsidian community rules (warnings fail)
+npm test         # Vitest unit tests
+npm run build    # type-check and production bundle
+npm run check    # all of the above
 ```
 
-If you have multiple URLs, you can also do:
+To test in a vault, clone this repository into `<vault>/.obsidian/plugins/spaced-recall/`, run `npm run dev`, and reload Obsidian.
 
-```json
-{
-	"fundingUrl": {
-		"Buy Me a Coffee": "https://buymeacoffee.com",
-		"GitHub Sponsor": "https://github.com/sponsors",
-		"Patreon": "https://www.patreon.com/"
-	}
-}
-```
+### Releasing
 
-## API Documentation
+1. `npm version patch` (or `minor`/`major`). This updates `package.json`, `manifest.json` and `versions.json` and creates a tag with no `v` prefix.
+2. `git push --follow-tags`.
+3. The Release workflow builds the plugin and creates a draft GitHub release with `main.js`, `manifest.json` and `styles.css`. Review it and publish.
 
-See https://docs.obsidian.md
+## License
 
-## Contributing to this sample plugin
-
-Only collaborators can open pull requests in this repository. To propose a change:
-
-1. Fork the repository and commit the change on a branch in your fork.
-2. [Open an issue](https://github.com/obsidianmd/obsidian-sample-plugin/issues/new) that explains the change and why it is needed, and links your branch or commit.
-3. A maintainer reviews the proposal and, if it is accepted, lands the change.
-
-If you created your plugin from this template, remove this section from your README.
+[MIT](LICENSE)

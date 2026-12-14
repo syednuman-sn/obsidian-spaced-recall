@@ -1,43 +1,20 @@
-import { App, PluginSettingTab, Setting } from 'obsidian';
-import MyPlugin from './main';
-
-/** The settings this plugin saves. */
-export interface MyPluginSettings {
-	/** An example text setting. */
-	mySetting: string;
+/** Settings saved in the plugin's data.json. Later phases add to this. */
+export interface SpacedRecallSettings {
+	/** Bumped when the settings shape changes, so old data can be migrated. */
+	settingsVersion: number;
 }
 
-/** The value of each setting until the user changes it. */
-export const DEFAULT_SETTINGS: MyPluginSettings = {
-	mySetting: 'default',
+export const DEFAULT_SETTINGS: SpacedRecallSettings = {
+	settingsVersion: 1,
 };
 
-/** The plugin's tab in the Obsidian settings window. */
-export class SampleSettingTab extends PluginSettingTab {
-	plugin: MyPlugin;
-
-	constructor(app: App, plugin: MyPlugin) {
-		super(app, plugin);
-		this.plugin = plugin;
+/**
+ * Merges saved data over the defaults. Unknown or malformed input falls back
+ * to the defaults, so a corrupt data.json never stops the plugin loading.
+ */
+export function mergeSettings(saved: unknown): SpacedRecallSettings {
+	if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) {
+		return { ...DEFAULT_SETTINGS };
 	}
-
-	/** Builds the tab's content each time the user opens it. */
-	display(): void {
-		const { containerEl } = this;
-
-		containerEl.empty();
-
-		new Setting(containerEl)
-			.setName('Settings #1')
-			.setDesc("It's a secret")
-			.addText((text) =>
-				text
-					.setPlaceholder('Enter your secret')
-					.setValue(this.plugin.settings.mySetting)
-					.onChange(async (value) => {
-						this.plugin.settings.mySetting = value;
-						await this.plugin.saveSettings();
-					}),
-			);
-	}
+	return { ...DEFAULT_SETTINGS, ...(saved as Partial<SpacedRecallSettings>) };
 }
