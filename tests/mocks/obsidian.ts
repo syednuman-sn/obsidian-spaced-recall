@@ -59,6 +59,8 @@ export class Plugin extends Component {
 	addCommand(command: { id: string; name: string }): void {
 		this.commands.push(command);
 	}
+	registerView(): void {}
+	addRibbonIcon(): void {}
 	addSettingTab(tab: unknown): void {
 		this.settingTabs.push(tab);
 	}
@@ -93,6 +95,13 @@ export class PluginSettingTab {
 }
 
 export class Setting {}
+
+// The review pane is checked in Obsidian itself, so these only need to exist.
+export class ItemView extends Component {}
+export class MarkdownView {}
+export class MarkdownRenderer {}
+export class Scope {}
+export function setIcon(): void {}
 
 export function debounce<T extends unknown[]>(fn: (...args: T) => unknown): (...args: T) => void {
 	return (...args: T) => void fn(...args);

@@ -4,6 +4,8 @@ import { IndexedCard } from './types';
 export interface IndexStats {
 	notes: number;
 	cards: number;
+	/** Cards that are reviewed in both directions. */
+	twoWay: number;
 	emptyAnswers: number;
 	missingIds: number;
 	duplicateIds: number;
@@ -101,12 +103,13 @@ export class CardIndex {
 	}
 
 	stats(): IndexStats {
-		const stats: IndexStats = { notes: this.paths().length, cards: 0, emptyAnswers: 0, missingIds: 0, duplicateIds: 0 };
+		const stats: IndexStats = { notes: this.paths().length, cards: 0, twoWay: 0, emptyAnswers: 0, missingIds: 0, duplicateIds: 0 };
 		for (const card of this.allCards()) {
 			stats.cards++;
 			if (card.emptyAnswer) stats.emptyAnswers++;
 			if (!card.blockId) stats.missingIds++;
 			else if (this.needsId(card)) stats.duplicateIds++;
+			else if (cardSides(card).length > 1) stats.twoWay++;
 		}
 		return stats;
 	}

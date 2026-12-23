@@ -32,7 +32,7 @@ describe('CardIndex', () => {
 		const index = new CardIndex();
 		index.setNote('a.md', note('a.md', 'q;;a ^id1aaa\nq2;; ^id2aaa'));
 		expect(index.get('id1aaa')?.front).toBe('q');
-		expect(index.stats()).toEqual({ notes: 1, cards: 2, emptyAnswers: 1, missingIds: 0, duplicateIds: 0 });
+		expect(index.stats()).toEqual({ notes: 1, cards: 2, twoWay: 0, emptyAnswers: 1, missingIds: 0, duplicateIds: 0 });
 	});
 
 	it('updates a note incrementally', () => {

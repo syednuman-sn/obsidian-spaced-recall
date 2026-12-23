@@ -2,7 +2,7 @@
 
 Spaced repetition for [Obsidian](https://obsidian.md), scheduled with [FSRS](https://github.com/open-spaced-repetition/ts-fsrs).
 
-> **Status: early development.** Cards are found and scheduled, but there is no review pane yet, so you cannot review them. Follow the roadmap below.
+> **Status: early development.** You can write and review cards, but there are no decks or statistics yet. Follow the roadmap below.
 
 ## Features (planned)
 
@@ -32,6 +32,19 @@ Explain 3NF;;                    <- no answer yet: answer it at first review
 - Callout types and tags can be changed in **Settings → Spaced Recall**.
 
 Each card gets a block ID such as `^k3x9ab` so its history survives edits and moves. IDs are added to a note you edit once you leave it, or on demand with **Add card IDs to current note** or **Add card IDs to all notes**. A whole-note card keeps its ID in the `sr-id` property.
+
+## Reviewing
+
+Select the brain icon in the ribbon, or run **Review cards**. Due cards come first, then new ones. The two directions of a reversed card are separate reviews.
+
+| Key | Action |
+| --- | --- |
+| `Space` or `Enter` | Show the answer, then grade it Good |
+| `1` to `4` | Again, Hard, Good, Easy (`1` and `2` are Again and Good with two answer buttons) |
+| `C` | Show or hide where the card comes from: its note, headings and the text around it |
+| `E` | Open the note with the cursor on the card |
+
+A card with no answer yet still comes up. Press `E` to write the answer in the note, then go back to the review tab and grade yourself.
 
 ## Scheduling
 

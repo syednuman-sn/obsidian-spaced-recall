@@ -6,6 +6,7 @@ import { ReviewScheduler } from './scheduling/reviewScheduler';
 import { mergeSettings, SpacedRecallSettings } from './settings';
 import { getDeviceId } from './storage/deviceId';
 import { ReviewStore } from './storage/reviewStore';
+import { openReview, REVIEW_ICON, REVIEW_VIEW_TYPE, ReviewView } from './ui/reviewView';
 import { SpacedRecallSettingTab } from './ui/settingsTab';
 
 /** How often to look for review logs synced in from other devices. */
@@ -21,6 +22,8 @@ export default class SpacedRecallPlugin extends Plugin {
 	indexer!: VaultIndexer;
 	reviews!: ReviewStore;
 	scheduler!: ReviewScheduler;
+	/** Resolves once the notes are indexed and the review logs are read. Until then every card looks new. */
+	whenReady!: Promise<void>;
 
 	async onload(): Promise<void> {
 		await this.loadSettings();
@@ -39,9 +42,15 @@ export default class SpacedRecallPlugin extends Plugin {
 			() => this.indexer.index.sideKeys(),
 		);
 		await this.scheduler.configure();
-		this.app.workspace.onLayoutReady(() => void this.loadReviews());
+		this.whenReady = new Promise((resolve) => {
+			this.app.workspace.onLayoutReady(() => {
+				void Promise.all([this.indexer.whenIndexed, this.loadReviews()]).then(() => resolve());
+			});
+		});
 		this.registerInterval(window.setInterval(() => void this.refreshReviews(), LOG_CHECK_INTERVAL_MS));
 
+		this.registerView(REVIEW_VIEW_TYPE, (leaf) => new ReviewView(leaf, this));
+		this.addRibbonIcon(REVIEW_ICON, 'Review cards', () => void openReview(this));
 		registerCommands(this);
 		this.addSettingTab(new SpacedRecallSettingTab(this.app, this));
 	}
@@ -68,7 +77,8 @@ export default class SpacedRecallPlugin extends Plugin {
 		}
 	}
 
-	private async refreshReviews(): Promise<void> {
+	/** Reads review logs that changed, such as another device's. */
+	async refreshReviews(): Promise<void> {
 		try {
 			await this.reviews.refresh();
 		} catch (error) {

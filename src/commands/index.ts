@@ -1,8 +1,16 @@
 import { Notice } from 'obsidian';
 import type SpacedRecallPlugin from '../main';
+import { openReview } from '../ui/reviewView';
+import { cardCountLines } from './cardCount';
 
 /** Registers the plugin's commands. IDs are stable API: never rename them. */
 export function registerCommands(plugin: SpacedRecallPlugin): void {
+	plugin.addCommand({
+		id: 'review-cards',
+		name: 'Review cards',
+		callback: () => void openReview(plugin),
+	});
+
 	plugin.addCommand({
 		id: 'add-card-ids-current-note',
 		name: 'Add card IDs to current note',
@@ -31,15 +39,7 @@ export function registerCommands(plugin: SpacedRecallPlugin): void {
 		id: 'show-card-stats',
 		name: 'Show card count',
 		callback: () => {
-			const s = plugin.indexer.index.stats();
-			const schedule = plugin.scheduler.summary();
-			const lines = [
-				`${s.cards} cards in ${s.notes} notes`,
-				`${s.emptyAnswers} with no answer yet`,
-				`${s.missingIds + s.duplicateIds} need an ID`,
-				`${schedule.due} due today, ${schedule.new} new, ${schedule.later} later`,
-			];
-			new Notice(lines.join('\n'));
+			new Notice(cardCountLines(plugin.indexer.index.stats(), plugin.scheduler.summary()).join('\n'));
 		},
 	});
 

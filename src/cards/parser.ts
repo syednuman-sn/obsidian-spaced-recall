@@ -94,6 +94,12 @@ function stripTrailingId(text: string): { text: string; id: string | null } {
 	return { text: text.slice(0, m.index), id: m[1] ?? null };
 }
 
+/** Like `stripTrailingId`, for callout text whose leading space is already gone, so the ID can be all there is. */
+function stripCalloutId(text: string): { text: string; id: string | null } {
+	const stripped = stripTrailingId(` ${text}`);
+	return { text: stripped.text.slice(1), id: stripped.id };
+}
+
 /** Parses one line as a `front;;back` or `front;;;back` card, or returns null. */
 export function parseInlineLine(line: string, lineNo: number): ParsedCard | null {
 	const trimmedStart = line.trimStart();
@@ -175,13 +181,13 @@ function parseCalloutCard(
 	let endLine = last.end;
 	const lastLines = last.body.length > 0 ? last.body : null;
 	if (lastLines) {
-		const { text, id } = stripTrailingId(lastLines[lastLines.length - 1] ?? '');
+		const { text, id } = stripCalloutId(lastLines[lastLines.length - 1] ?? '');
 		if (id) {
 			blockId = id;
 			lastLines[lastLines.length - 1] = text;
 		}
 	} else {
-		const { text, id } = stripTrailingId(last.title);
+		const { text, id } = stripCalloutId(last.title);
 		if (id) {
 			blockId = id;
 			last.title = text;
@@ -276,4 +282,10 @@ export function parseNoteCard(text: string, title: string, noteId: string | null
 		hasAnswerBlock: true,
 		tags: [],
 	};
+}
+
+/** Finds `card` again in newer text of its note, by its ID. */
+export function findCard(text: string, card: ParsedCard, options: ParserOptions): ParsedCard | null {
+	if (card.format === 'note') return parseNoteCard(text, card.front, card.blockId);
+	return parseCards(text, options).find((c) => c.blockId === card.blockId) ?? null;
 }

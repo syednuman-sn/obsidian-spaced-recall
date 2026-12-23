@@ -22,6 +22,10 @@ export class VaultIndexer extends Component {
 	/** Touched notes with cards that still need an ID. */
 	private pending = new Set<string>();
 	private ready = false;
+	private listeners = new Set<() => void>();
+	private markIndexed: () => void = () => {};
+	/** Resolves once every note has been indexed for the first time. */
+	readonly whenIndexed = new Promise<void>((resolve) => (this.markIndexed = resolve));
 
 	constructor(
 		private readonly app: App,
@@ -37,7 +41,9 @@ export class VaultIndexer extends Component {
 		// front matter are current.
 		this.registerEvent(
 			metadataCache.on('changed', (file, data, cache) => {
-				if (this.ready && isMarkdown(file)) this.indexText(file, data, cache);
+				if (!this.ready || !isMarkdown(file)) return;
+				this.indexText(file, data, cache);
+				this.notify();
 			}),
 		);
 		this.registerEvent(
@@ -45,6 +51,7 @@ export class VaultIndexer extends Component {
 				if (!this.ready) return;
 				this.index.renameNote(oldPath, file.path);
 				this.retarget(oldPath, file.path);
+				this.notify();
 			}),
 		);
 		this.registerEvent(
@@ -52,6 +59,7 @@ export class VaultIndexer extends Component {
 				this.index.removeNote(file.path);
 				this.pending.delete(file.path);
 				this.touched.delete(file.path);
+				this.notify();
 			}),
 		);
 		this.registerEvent(
@@ -75,6 +83,23 @@ export class VaultIndexer extends Component {
 		this.ready = true;
 		const active = this.app.workspace.getActiveFile();
 		if (active) this.touched.add(active.path);
+		this.markIndexed();
+		this.notify();
+	}
+
+	/** Calls `listener` after each change to the index. Returns a function that stops it. */
+	onUpdate(listener: () => void): () => void {
+		this.listeners.add(listener);
+		return () => this.listeners.delete(listener);
+	}
+
+	/** Writes the IDs that are waiting for the user to leave a note, for when they start a review instead. */
+	async writePendingIds(): Promise<void> {
+		await this.flushPending(true);
+	}
+
+	private notify(): void {
+		for (const listener of this.listeners) listener();
 	}
 
 	/** Writes missing and duplicate IDs into one note. Returns how many it wrote. */
@@ -145,12 +170,12 @@ export class VaultIndexer extends Component {
 		}
 	}
 
-	/** Writes IDs into pending notes that are no longer being edited. */
-	private async flushPending(): Promise<void> {
+	/** Writes IDs into pending notes, leaving out the active one unless told otherwise. */
+	private async flushPending(includeActive = false): Promise<void> {
 		if (!this.settings().autoWriteIds) return;
 		const active = this.app.workspace.getActiveFile()?.path;
 		for (const path of [...this.pending]) {
-			if (path === active) continue;
+			if (path === active && !includeActive) continue;
 			this.pending.delete(path);
 			const file = this.app.vault.getAbstractFileByPath(path);
 			if (!isMarkdown(file)) continue;

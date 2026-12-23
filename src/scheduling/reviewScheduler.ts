@@ -110,6 +110,15 @@ export class ReviewScheduler {
 		return counts;
 	}
 
+	/** Every card side that can be reviewed, now or later, with its schedule. Suspended cards are left out. */
+	candidates(): { key: string; schedule: CardSchedule }[] {
+		const found: { key: string; schedule: CardSchedule }[] = [];
+		for (const key of this.cardKeys()) {
+			if (!this.store.get(key)?.suspended) found.push({ key, schedule: this.get(key) });
+		}
+		return found;
+	}
+
 	summary(): ScheduleSummary {
 		const now = this.clock();
 		const summary: ScheduleSummary = { new: 0, due: 0, later: 0, suspended: 0 };

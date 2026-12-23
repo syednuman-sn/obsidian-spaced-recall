@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { maskedLines, parseCards, parseInlineLine, parseNoteCard, splitLines } from '../src/cards/parser';
+import { findCard, maskedLines, parseCards, parseInlineLine, parseNoteCard, splitLines } from '../src/cards/parser';
 
 const opts = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'] };
 const parse = (text: string) => parseCards(text, opts);
@@ -207,6 +207,10 @@ describe('callout cards', () => {
 		expect(parse('> [!question] Q\n\n> [!answer]-\n> A ^ab12cd')[0]).toMatchObject({ blockId: 'ab12cd', back: 'A' });
 	});
 
+	it.each(['> [!answer]- ^abc123', '> [!answer]-\n> ^abc123'])('does not take an ID in an empty answer callout as the answer: %j', (answer) => {
+		expect(parse(`> [!question] Q\n\n${answer}`)[0]).toMatchObject({ back: '', emptyAnswer: true, blockId: 'abc123' });
+	});
+
 	it('reads a block ID on a lone question', () => {
 		expect(parse('> [!question] Q\n\n^ab12cd')[0]).toMatchObject({ blockId: 'ab12cd', hasAnswerBlock: false });
 	});
@@ -249,5 +253,18 @@ describe('maskedLines', () => {
 
 	it('treats one-line $$math$$ and %%comment%% as closed', () => {
 		expect(maskedLines(splitLines('$$x$$\na\n%%c%%\nb'))).toEqual([true, false, true, false]);
+	});
+});
+
+describe('findCard', () => {
+	it('finds a card by its ID after lines have moved', () => {
+		const [card] = parse('q;;a ^abc');
+		expect(card && findCard('x\ny\nq2;;b\nq;;edited ^abc', card, opts)).toMatchObject({ startLine: 3, back: 'edited' });
+		expect(card && findCard('nothing', card, opts)).toBeNull();
+	});
+
+	it('reads a whole-note card again', () => {
+		const card = parseNoteCard('old', 'T', 'abc');
+		expect(findCard('---\na: b\n---\nnew', card, opts)).toMatchObject({ format: 'note', back: 'new', startLine: 3, blockId: 'abc' });
 	});
 });

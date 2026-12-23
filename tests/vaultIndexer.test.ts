@@ -103,4 +103,31 @@ describe('VaultIndexer', () => {
 		expect(app.text('orig.md')).toBe('q;;a ^orig11');
 		expect(app.text('copy.md')).toMatch(/^q;;a \^(?!orig11)[a-z0-9]{6}$/);
 	});
+
+	it('tells listeners about every change until they stop listening', async () => {
+		const { app, indexer } = await setup((a) => a.addNote('a.md', 'q;;a'));
+		let calls = 0;
+		const stop = indexer.onUpdate(() => calls++);
+		app.setText('a.md', 'q;;b');
+		app.rename('a.md', 'b.md');
+		app.remove('b.md');
+		expect(calls).toBe(3);
+		await indexer.indexAll();
+		expect(calls).toBe(4);
+		stop();
+		app.setText('c.md', 'q;;a');
+		expect(calls).toBe(4);
+	});
+
+	it('can write IDs to an edited note that is still the active one', async () => {
+		const { app, indexer } = await setup((a) => {
+			a.addNote('a.md', '');
+			a.addNote('untouched.md', 'q;;a');
+		});
+		app.open('a.md');
+		app.setText('a.md', 'q;;a');
+		await indexer.writePendingIds();
+		expect(app.text('a.md')).toMatch(/^q;;a \^[a-z0-9]{6}$/);
+		expect(app.text('untouched.md')).toBe('q;;a');
+	});
 });

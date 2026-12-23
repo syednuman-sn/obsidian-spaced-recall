@@ -24,11 +24,20 @@ export function sideKey(blockId: string, side: CardSideRef['side']): string {
 	return side === 'reverse' ? `${blockId}:rev` : blockId;
 }
 
-/** The reviewable sides of a card. Cards without an ID have none yet. */
-export function cardSides(card: Pick<ParsedCard, 'format' | 'blockId'>): CardSideRef[] {
+/** The inverse of `sideKey`. */
+export function parseSideKey(key: string): CardSideRef {
+	const reverse = key.endsWith(':rev');
+	return { key, blockId: reverse ? key.slice(0, -':rev'.length) : key, side: reverse ? 'reverse' : 'forward' };
+}
+
+/**
+ * The reviewable sides of a card. Cards without an ID have none yet, and a
+ * reversed card gets its reverse side once there is an answer to ask about.
+ */
+export function cardSides(card: Pick<ParsedCard, 'format' | 'blockId'> & { emptyAnswer?: boolean }): CardSideRef[] {
 	if (!card.blockId) return [];
 	const sides: CardSideRef[] = [{ key: sideKey(card.blockId, 'forward'), blockId: card.blockId, side: 'forward' }];
-	if (card.format === 'reversed') {
+	if (card.format === 'reversed' && !card.emptyAnswer) {
 		sides.push({ key: sideKey(card.blockId, 'reverse'), blockId: card.blockId, side: 'reverse' });
 	}
 	return sides;

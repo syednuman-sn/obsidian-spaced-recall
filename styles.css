@@ -1,1 +1,144 @@
 /* Spaced Recall styles. Use Obsidian CSS variables so themes apply. */
+
+.spaced-recall-review {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-4);
+}
+
+.spaced-recall-review > * {
+	width: 100%;
+	max-width: var(--file-line-width);
+	margin-inline: auto;
+}
+
+.spaced-recall-header {
+	display: flex;
+	gap: var(--size-4-3);
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.spaced-recall-phase {
+	color: var(--text-accent);
+	font-weight: var(--font-semibold);
+}
+
+.spaced-recall-counts {
+	margin-inline-start: auto;
+	font-variant-numeric: tabular-nums;
+}
+
+.spaced-recall-body {
+	flex: 1;
+	min-height: 0;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+	user-select: text;
+}
+
+.spaced-recall-question {
+	font-size: var(--h3-size);
+	line-height: var(--line-height-normal);
+	padding-block: var(--size-4-4);
+}
+
+.spaced-recall-answer {
+	border-top: 1px solid var(--background-modifier-border);
+	padding-block: var(--size-4-4);
+}
+
+.spaced-recall-question > :first-child,
+.spaced-recall-answer > :first-child {
+	margin-top: 0;
+}
+
+.spaced-recall-context {
+	padding: var(--size-4-3) var(--size-4-4);
+	border-radius: var(--radius-m);
+	background-color: var(--background-secondary);
+	color: var(--text-muted);
+	font-size: var(--font-ui-medium);
+}
+
+.spaced-recall-path {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	margin-bottom: var(--size-4-2);
+	font-size: var(--font-ui-small);
+}
+
+.spaced-recall-separator {
+	display: inline-flex;
+	--icon-size: var(--icon-xs);
+}
+
+.spaced-recall-here {
+	margin-block: var(--size-4-2);
+	padding-inline-start: var(--size-4-2);
+	border-inline-start: 2px solid var(--interactive-accent);
+	color: var(--text-accent);
+	font-size: var(--font-ui-small);
+}
+
+.spaced-recall-footer {
+	display: flex;
+	flex-direction: column;
+	gap: var(--size-4-2);
+}
+
+.spaced-recall-buttons {
+	display: flex;
+	gap: var(--size-4-2);
+}
+
+.spaced-recall-buttons button {
+	flex: 1;
+	flex-wrap: wrap;
+	gap: var(--size-2-3);
+	height: auto;
+	min-height: var(--input-height);
+	padding-block: var(--size-4-2);
+}
+
+.spaced-recall-extra button {
+	background: none;
+	box-shadow: none;
+	color: var(--text-muted);
+}
+
+.spaced-recall-key {
+	font-family: var(--font-interface);
+	font-size: var(--font-ui-smaller);
+	opacity: 0.7;
+}
+
+.is-mobile .spaced-recall-key {
+	display: none;
+}
+
+.spaced-recall-interval {
+	flex-basis: 100%;
+	color: var(--text-muted);
+	font-size: var(--font-ui-smaller);
+	text-align: center;
+}
+
+.spaced-recall-grade-1 {
+	--text-normal: var(--text-error);
+}
+
+.spaced-recall-grade-3 {
+	--text-normal: var(--text-success);
+}
+
+.spaced-recall-answer button .spaced-recall-key {
+	margin-inline-start: var(--size-2-3);
+}
+
+.spaced-recall-done {
+	margin-block: auto;
+	text-align: center;
+	color: var(--text-muted);
+}

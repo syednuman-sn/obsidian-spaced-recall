@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { assignBlockIds, cardSides, randomBlockId, sideKey, uniqueBlockId } from '../src/cards/blockIds';
+import { assignBlockIds, cardSides, parseSideKey, randomBlockId, sideKey, uniqueBlockId } from '../src/cards/blockIds';
 import { parseCards } from '../src/cards/parser';
 
 const opts = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'] };
@@ -37,6 +37,8 @@ describe('card sides', () => {
 
 	it('gives a card without an ID no sides', () => {
 		expect(cardSides({ format: 'basic', blockId: null })).toEqual([]);
+		expect(cardSides({ format: 'reversed', blockId: 'abc', emptyAnswer: true }).map((s) => s.key)).toEqual(['abc']);
+		expect(cardSides({ format: 'reversed', blockId: 'abc' }).map((s) => parseSideKey(s.key))).toEqual(cardSides({ format: 'reversed', blockId: 'abc' }));
 	});
 });
 

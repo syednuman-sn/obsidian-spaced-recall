@@ -23,7 +23,7 @@ describe('plugin lifecycle', () => {
 		expect(plugin.settings).toEqual(DEFAULT_SETTINGS);
 		expect(plugin.indexer.index.stats().cards).toBe(2);
 		const ids = (plugin as unknown as { commands: { id: string }[] }).commands.map((c) => c.id);
-		expect(ids).toEqual(['add-card-ids-current-note', 'add-card-ids-vault', 'show-card-stats', 'rebuild-review-history']);
+		expect(ids).toEqual(['review-cards', 'add-card-ids-current-note', 'add-card-ids-vault', 'show-card-stats', 'rebuild-review-history']);
 	});
 
 	it('removes every listener on unload', async () => {
