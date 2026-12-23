@@ -1,0 +1,170 @@
+import { App, CachedMetadata, Component, getAllTags, TAbstractFile, TFile } from 'obsidian';
+import { assignBlockIds, uniqueBlockId } from '../cards/blockIds';
+import { CardIndex } from '../cards/cardIndex';
+import { indexNote, isNoteCard, NOTE_ID_KEY, NoteInfo, noteIdFrom, parserOptions } from '../cards/noteCards';
+import { SpacedRecallSettings } from '../settings';
+
+function isMarkdown(file: TAbstractFile | null): file is TFile {
+	return file instanceof TFile && file.extension === 'md';
+}
+
+/**
+ * Keeps the card index in step with the vault, and writes block IDs into notes.
+ *
+ * IDs are written automatically only to notes opened on this device, and only
+ * once the note is no longer the active one, so typing is never interrupted
+ * and two devices never race to give the same card different IDs. The
+ * commands write IDs on demand.
+ */
+export class VaultIndexer extends Component {
+	/** Notes opened on this device in this session. */
+	private touched = new Set<string>();
+	/** Touched notes with cards that still need an ID. */
+	private pending = new Set<string>();
+	private ready = false;
+
+	constructor(
+		private readonly app: App,
+		readonly index: CardIndex,
+		private readonly settings: () => SpacedRecallSettings,
+	) {
+		super();
+	}
+
+	onload(): void {
+		const { vault, metadataCache, workspace } = this.app;
+		// 'changed' fires after a modified note is parsed, so its tags and
+		// front matter are current.
+		this.registerEvent(
+			metadataCache.on('changed', (file, data, cache) => {
+				if (this.ready && isMarkdown(file)) this.indexText(file, data, cache);
+			}),
+		);
+		this.registerEvent(
+			vault.on('rename', (file, oldPath) => {
+				if (!this.ready) return;
+				this.index.renameNote(oldPath, file.path);
+				this.retarget(oldPath, file.path);
+			}),
+		);
+		this.registerEvent(
+			vault.on('delete', (file) => {
+				this.index.removeNote(file.path);
+				this.pending.delete(file.path);
+				this.touched.delete(file.path);
+			}),
+		);
+		this.registerEvent(
+			workspace.on('file-open', (file) => {
+				if (file) this.touched.add(file.path);
+				void this.flushPending();
+			}),
+		);
+		this.registerEvent(workspace.on('active-leaf-change', () => void this.flushPending()));
+		workspace.onLayoutReady(() => void this.indexAll());
+	}
+
+	/** Indexes every Markdown note, oldest first so an original keeps its IDs over later copies. */
+	async indexAll(): Promise<void> {
+		this.index.clear();
+		const files = this.app.vault.getMarkdownFiles().sort((a, b) => a.stat.ctime - b.stat.ctime);
+		for (const file of files) {
+			const text = await this.app.vault.cachedRead(file);
+			this.indexText(file, text, this.app.metadataCache.getFileCache(file));
+		}
+		this.ready = true;
+		const active = this.app.workspace.getActiveFile();
+		if (active) this.touched.add(active.path);
+	}
+
+	/** Writes missing and duplicate IDs into one note. Returns how many it wrote. */
+	async writeIds(file: TFile): Promise<number> {
+		const { path } = file;
+		let written = 0;
+		await this.app.vault.process(file, (data) => {
+			const result = assignBlockIds(data, parserOptions(this.settings()), {
+				isTakenElsewhere: (id) => this.index.isTakenElsewhere(id, path),
+			});
+			written = result.assigned.length;
+			return result.text;
+		});
+
+		const cache = this.app.metadataCache.getFileCache(file);
+		const frontmatter: Record<string, unknown> | null = cache?.frontmatter ?? null;
+		if (isNoteCard(this.tagsOf(cache), this.settings())) {
+			const current = noteIdFrom(frontmatter);
+			if (!current || this.index.isTakenElsewhere(current, path)) {
+				const id = uniqueBlockId((candidate) => this.index.hasId(candidate));
+				await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+					fm[NOTE_ID_KEY] = id;
+				});
+				written++;
+			}
+		}
+		this.pending.delete(path);
+		return written;
+	}
+
+	/** Writes IDs into every note whose cards need them. Returns notes changed and IDs written. */
+	async writeIdsEverywhere(): Promise<{ notes: number; ids: number }> {
+		let notes = 0;
+		let ids = 0;
+		for (const path of this.index.paths()) {
+			if (!this.index.cardsIn(path).some((c) => this.index.needsId(c))) continue;
+			const file = this.app.vault.getAbstractFileByPath(path);
+			if (!isMarkdown(file)) continue;
+			const n = await this.writeIds(file);
+			if (n > 0) {
+				notes++;
+				ids += n;
+			}
+		}
+		return { notes, ids };
+	}
+
+	private tagsOf(cache: CachedMetadata | null): string[] {
+		return cache ? (getAllTags(cache) ?? []) : [];
+	}
+
+	private indexText(file: TFile, text: string, cache: CachedMetadata | null): void {
+		const note: NoteInfo = {
+			path: file.path,
+			title: file.basename,
+			tags: this.tagsOf(cache),
+			frontmatter: cache?.frontmatter ?? null,
+		};
+		const cards = indexNote(text, note, this.settings());
+		if (cards.length === 0) this.index.removeNote(file.path);
+		else this.index.setNote(file.path, cards);
+
+		if (this.settings().autoWriteIds && this.touched.has(file.path) && cards.some((c) => this.index.needsId(c))) {
+			this.pending.add(file.path);
+			if (this.app.workspace.getActiveFile()?.path !== file.path) void this.flushPending();
+		} else {
+			this.pending.delete(file.path);
+		}
+	}
+
+	/** Writes IDs into pending notes that are no longer being edited. */
+	private async flushPending(): Promise<void> {
+		if (!this.settings().autoWriteIds) return;
+		const active = this.app.workspace.getActiveFile()?.path;
+		for (const path of [...this.pending]) {
+			if (path === active) continue;
+			this.pending.delete(path);
+			const file = this.app.vault.getAbstractFileByPath(path);
+			if (!isMarkdown(file)) continue;
+			try {
+				await this.writeIds(file);
+			} catch (error) {
+				console.error(`Spaced Recall: could not write card IDs to ${path}`, error);
+			}
+		}
+	}
+
+	private retarget(oldPath: string, newPath: string): void {
+		for (const set of [this.touched, this.pending]) {
+			if (set.delete(oldPath)) set.add(newPath);
+		}
+	}
+}
