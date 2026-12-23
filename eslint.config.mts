@@ -56,6 +56,11 @@ export default defineConfig(
 				},
 			],
 			'no-console': ['error', { allow: ['warn', 'error', 'debug'] }],
+			// getSettingDefinitions() is Obsidian 1.13 API and is not in the installed
+			// obsidian typings yet; revisit when they include it.
+			'obsidianmd/settings-tab/prefer-setting-definitions': 'off',
+			// "IDs" is the plural of the acronym ID, not a capitalized word.
+			'obsidianmd/ui/sentence-case': ['warn', { enforceCamelCaseLower: true, ignoreWords: ['IDs'] }],
 			'@typescript-eslint/no-floating-promises': 'error',
 		},
 	},
@@ -64,6 +69,10 @@ export default defineConfig(
 		files: ['tests/**/*.ts', 'vitest.config.ts'],
 		rules: {
 			'obsidianmd/no-nodejs-modules': 'off',
+			// Tests run in Node with fixed fake paths, not in an Obsidian window.
+			'obsidianmd/hardcoded-config-path': 'off',
+			'obsidianmd/prefer-window-timers': 'off',
+			'obsidianmd/no-global-this': 'off',
 		},
 	},
 );

@@ -2,7 +2,7 @@
 	"id": "spaced-recall",
 	"name": "Spaced Recall",
 	"version": "0.0.1",
-	"minAppVersion": "1.5.0",
+	"minAppVersion": "1.8.7",
 	"description": "Review flashcards from your notes with FSRS spaced repetition scheduling.",
 	"author": "Syed Numan",
 	"authorUrl": "https://github.com/syednumanchawoo",

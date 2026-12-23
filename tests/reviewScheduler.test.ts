@@ -1,0 +1,145 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_SETTINGS, SpacedRecallSettings } from '../src/settings';
+import { localDay } from '../src/scheduling/days';
+import { ReviewScheduler } from '../src/scheduling/reviewScheduler';
+import { ReviewStore } from '../src/storage/reviewStore';
+import { MemoryAdapter } from './mocks/memoryAdapter';
+
+const DAY = 86_400_000;
+const T0 = new Date(2026, 0, 5, 9).getTime();
+
+async function setup(opts: { settings?: Partial<SpacedRecallSettings>; keys?: string[]; adapter?: MemoryAdapter; device?: string } = {}) {
+	const time = { now: T0 };
+	const settings: SpacedRecallSettings = { ...DEFAULT_SETTINGS, ...opts.settings };
+	const store = new ReviewStore(opts.adapter ?? new MemoryAdapter(), 'p', opts.device ?? 'dev', () => time.now);
+	await store.load();
+	const keys = opts.keys ?? ['abc'];
+	const scheduler = new ReviewScheduler(store, () => settings, () => keys, () => time.now);
+	await scheduler.configure();
+	return { time, settings, store, scheduler, keys };
+}
+
+describe('ReviewScheduler.options', () => {
+	it('offers four grades, each due later than the one before', async () => {
+		const { scheduler } = await setup();
+		const options = scheduler.options('abc');
+		expect(options.map((o) => o.label)).toEqual(['Again', 'Hard', 'Good', 'Easy']);
+		for (let i = 1; i < options.length; i++) expect(options[i]?.dueAt).toBeGreaterThan(options[i - 1]?.dueAt ?? Infinity);
+	});
+
+	it('offers Again and Good in two-button mode, with the same dates', async () => {
+		const four = (await setup()).scheduler.options('abc');
+		const two = (await setup({ settings: { gradingButtons: 2 } })).scheduler.options('abc');
+		expect(two).toEqual([four[0], four[2]]);
+	});
+});
+
+describe('ReviewScheduler.grade', () => {
+	it('schedules the card for exactly the date the button showed', async () => {
+		const { scheduler, time } = await setup();
+		for (let i = 0; i < 4; i++) {
+			const shown = scheduler.options('abc')[2]?.dueAt;
+			const after = await scheduler.grade('abc', 3);
+			expect(after.dueAt).toBe(shown);
+			time.now = after.dueAt ?? 0;
+		}
+	});
+
+	it('gives another device the same schedule from the synced log', async () => {
+		const adapter = new MemoryAdapter();
+		const phone = await setup({ adapter, device: 'phone' });
+		for (let i = 0; i < 4; i++) phone.time.now = (await phone.scheduler.grade('abc', 3, 1200)).dueAt ?? 0;
+		const laptop = await setup({ adapter, device: 'laptop' });
+		expect(laptop.scheduler.get('abc')).toEqual(phone.scheduler.get('abc'));
+		expect(laptop.store.get('abc')?.reviews[0]?.durationMs).toBe(1200);
+	});
+
+	it('takes both of two quick grades in turn', async () => {
+		const { scheduler } = await setup();
+		await Promise.all([scheduler.grade('abc', 1), scheduler.grade('abc', 3)]);
+		expect(scheduler.get('abc').reps).toBe(2);
+	});
+
+	it('still counts as the latest review when another device’s clock runs ahead', async () => {
+		const adapter = new MemoryAdapter();
+		const ahead = await setup({ adapter, device: 'ahead' });
+		ahead.time.now = T0 + 3_600_000;
+		await ahead.scheduler.grade('abc', 1);
+		const { scheduler, store } = await setup({ adapter, device: 'behind' });
+		expect(scheduler.options('abc')).toHaveLength(4);
+		await scheduler.grade('abc', 3);
+		expect(store.get('abc')?.reviews.map((r) => r.rating)).toEqual([1, 3]);
+	});
+
+	it('starts over after a reset', async () => {
+		const { scheduler, store } = await setup();
+		await scheduler.grade('abc', 3);
+		await store.record({ type: 'reset', card: 'abc' });
+		expect(scheduler.get('abc').phase).toBe('new');
+	});
+});
+
+describe('load balancing', () => {
+	/** Gives each card the same history, then returns how many are due on each day. */
+	async function spread(balance: boolean): Promise<number[]> {
+		const keys = Array.from({ length: 60 }, (_, i) => `card${i}`);
+		const { scheduler, time } = await setup({ keys, settings: { balanceLoad: balance } });
+		const perDay = new Map<number, number>();
+		for (const t of [T0, T0 + 5 * DAY, T0 + 30 * DAY]) {
+			time.now = t;
+			for (const key of keys) await scheduler.grade(key, 3);
+		}
+		for (const key of keys) {
+			const day = localDay(scheduler.get(key).dueAt ?? 0);
+			perDay.set(day, (perDay.get(day) ?? 0) + 1);
+		}
+		return [...perDay.values()];
+	}
+
+	it('evens out the number of cards due each day', async () => {
+		const balanced = await spread(true);
+		expect(Math.max(...balanced) - Math.min(...balanced)).toBeLessThanOrEqual(1);
+		expect(Math.max(...(await spread(false)))).toBeGreaterThan(Math.max(...balanced));
+	});
+
+	it('ignores cards that are suspended or no longer in the vault', async () => {
+		const { scheduler, store, keys, time } = await setup({ keys: ['a', 'gone', 'paused'] });
+		for (const key of keys) await scheduler.grade(key, 3);
+		time.now = scheduler.get('a').dueAt ?? 0;
+		await store.record({ type: 'suspend', card: 'paused' });
+		keys.splice(1, 1);
+		expect([...scheduler.dueCounts().values()]).toEqual([1]);
+	});
+});
+
+describe('ReviewScheduler settings', () => {
+	it('reschedules from the logs when the settings change', async () => {
+		const { scheduler, settings, time } = await setup({ settings: { fuzzDueDates: false } });
+		time.now = (await scheduler.grade('abc', 3)).dueAt ?? 0;
+		const before = (await scheduler.grade('abc', 3)).intervalDays;
+		settings.desiredRetention = 0.97;
+		await scheduler.configure();
+		expect(scheduler.get('abc').intervalDays).toBeLessThan(before);
+	});
+});
+
+describe('ReviewScheduler.summary', () => {
+	it('counts new, due, later and suspended cards', async () => {
+		const { scheduler, store, time } = await setup({ keys: ['new', 'due', 'later', 'paused'] });
+		await scheduler.grade('due', 3);
+		await scheduler.grade('paused', 3);
+		await store.record({ type: 'suspend', card: 'paused' });
+		// Due at some time later today still counts as due today.
+		time.now = new Date(scheduler.get('due').dueAt ?? 0).setHours(0, 0, 0, 0);
+		await scheduler.grade('later', 3);
+		expect(scheduler.summary()).toEqual({ new: 1, due: 1, later: 1, suspended: 1 });
+	});
+
+	it('does not call a learning card due before its step is over', async () => {
+		const { scheduler, time } = await setup();
+		await scheduler.grade('abc', 1);
+		expect(scheduler.summary()).toMatchObject({ due: 0, later: 1 });
+		time.now = scheduler.get('abc').dueAt ?? 0;
+		expect(scheduler.summary()).toMatchObject({ due: 1, later: 0 });
+	});
+});

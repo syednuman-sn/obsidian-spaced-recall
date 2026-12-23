@@ -1,0 +1,123 @@
+import { describe, expect, it } from 'vitest';
+import { assignBlockIds, cardSides, randomBlockId, sideKey, uniqueBlockId } from '../src/cards/blockIds';
+import { parseCards } from '../src/cards/parser';
+
+const opts = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'] };
+
+
+function assign(text: string, taken: string[] = []) {
+	// Drive the real random generator with a fixed stream so IDs are predictable.
+	let n = 0;
+	const random = () => ((n++ * 7) % 36) / 36;
+	return assignBlockIds(text, opts, { isTakenElsewhere: (id) => taken.includes(id), random });
+}
+
+describe('random IDs', () => {
+	it('are six lowercase letters or digits', () => {
+		for (let i = 0; i < 50; i++) expect(randomBlockId()).toMatch(/^[a-z0-9]{6}$/);
+	});
+
+	it('uniqueBlockId skips taken IDs', () => {
+		const values = [0, 0, 0, 0, 0, 0, 1 / 36, 0, 0, 0, 0, 0];
+		let i = 0;
+		const id = uniqueBlockId((x) => x === 'aaaaaa', () => values[i++] ?? 0);
+		expect(id).toBe('baaaaa');
+	});
+});
+
+describe('card sides', () => {
+	it('gives a basic card one side keyed by its block ID', () => {
+		expect(cardSides({ format: 'basic', blockId: 'abc' })).toEqual([{ key: 'abc', blockId: 'abc', side: 'forward' }]);
+	});
+
+	it('gives a reversed card a second side with a suffix', () => {
+		expect(cardSides({ format: 'reversed', blockId: 'abc' }).map((s) => s.key)).toEqual(['abc', 'abc:rev']);
+		expect(sideKey('abc', 'reverse')).toBe('abc:rev');
+	});
+
+	it('gives a card without an ID no sides', () => {
+		expect(cardSides({ format: 'basic', blockId: null })).toEqual([]);
+	});
+});
+
+describe('assignBlockIds', () => {
+	it('appends an ID to inline cards that lack one', () => {
+		const result = assign('a;;b\nc;;;d  \n');
+		const lines = result.text.split('\n');
+		expect(lines[0]).toMatch(/^a;;b \^[a-z0-9]{6}$/);
+		expect(lines[1]).toMatch(/^c;;;d \^[a-z0-9]{6}$/);
+		expect(result.assigned).toHaveLength(2);
+		const reparsed = parseCards(result.text, opts);
+		expect(reparsed.map((c) => c.blockId)).toEqual(result.assigned.map((a) => a.id));
+		expect(reparsed.map((c) => c.back)).toEqual(['b', 'd']);
+	});
+
+	it('gives an empty-answer card an ID it can be parsed back from', () => {
+		const result = assign('q;;');
+		const [card] = parseCards(result.text, opts);
+		expect(card).toMatchObject({ emptyAnswer: true, blockId: result.assigned[0]?.id });
+	});
+
+	it('leaves text alone when every card has a unique ID', () => {
+		const text = 'a;;b ^aaa111\nc;;d ^bbb222';
+		expect(assign(text)).toEqual({ text, assigned: [] });
+	});
+
+	it('puts a callout ID on its own line with blank lines around it', () => {
+		const text = '> [!question] Q\n\n> [!answer]-\n> A\nnext;;card';
+		const result = assign(text);
+		const lines = result.text.split('\n');
+		expect(lines.slice(3, 7)).toEqual(['> A', '', `^${result.assigned[0]?.id}`, '']);
+		expect(lines[7]).toMatch(/^next;;card \^/);
+		const reparsed = parseCards(result.text, opts);
+		expect(reparsed).toHaveLength(2);
+		expect(reparsed[0]).toMatchObject({ format: 'callout', back: 'A', blockId: result.assigned[0]?.id });
+	});
+
+	it('adds no extra blank line at the end of the note', () => {
+		const result = assign('> [!question] Q\n\n> [!answer]-\n> A');
+		expect(result.text).toBe(`> [!question] Q\n\n> [!answer]-\n> A\n\n^${result.assigned[0]?.id}`);
+	});
+
+	it('gives a copied ID in the same note a fresh one', () => {
+		const result = assign('a;;b ^dup111\nc;;d ^dup111');
+		expect(result.assigned).toEqual([{ line: 1, id: expect.stringMatching(/^[a-z0-9]{6}$/) as unknown, replaced: 'dup111' }]);
+		const lines = result.text.split('\n');
+		expect(lines[0]).toBe('a;;b ^dup111');
+		expect(lines[1]).toBe(`c;;d ^${result.assigned[0]?.id}`);
+	});
+
+	it('replaces an ID another note already owns', () => {
+		const result = assign('a;;b ^other1', ['other1']);
+		expect(result.text).toBe(`a;;b ^${result.assigned[0]?.id}`);
+		expect(result.assigned[0]?.replaced).toBe('other1');
+	});
+
+	it('replaces a duplicate callout ID on its own line', () => {
+		const result = assign('> [!question] Q\n\n> [!answer]\n> A\n\n^other1', ['other1']);
+		expect(result.text.split('\n')[5]).toBe(`^${result.assigned[0]?.id}`);
+	});
+
+	it('never reuses an ID already in the note, including hand-made block links', () => {
+		// The fixed random stream would produce this ID first.
+		const first = assign('x;;y').assigned[0]?.id ?? '';
+		const result = assign(`para ^${first}\n\nx;;y`);
+		expect(result.assigned[0]?.id).not.toBe(first);
+	});
+
+	it('keeps Windows line endings', () => {
+		const result = assign('a;;b\r\nc;;d');
+		expect(result.text.split('\r\n')).toHaveLength(2);
+	});
+
+	it('is idempotent', () => {
+		const once = assign('a;;b\n> [!question] Q\n\n> [!answer]\n> A\n').text;
+		expect(assign(once).text).toBe(once);
+	});
+
+	it('does not touch code blocks', () => {
+		const text = '```\nfor(;;){}\n```';
+		expect(assign(text).text).toBe(text);
+	});
+
+});

@@ -2,7 +2,7 @@
 
 Spaced repetition for [Obsidian](https://obsidian.md), scheduled with [FSRS](https://github.com/open-spaced-repetition/ts-fsrs).
 
-> **Status: early development.** This plugin does nothing useful yet. Follow the roadmap below.
+> **Status: early development.** Cards are found and scheduled, but there is no review pane yet, so you cannot review them. Follow the roadmap below.
 
 ## Features (planned)
 
@@ -12,6 +12,44 @@ Spaced repetition for [Obsidian](https://obsidian.md), scheduled with [FSRS](htt
 - Decks built from tags and folders, which you can turn on and off.
 - A keyboard-driven review pane that can jump straight to the card's block in its note.
 - Statistics, leech detection, and migration from the existing Spaced Repetition plugin.
+
+## Writing cards
+
+```markdown
+What is a primary key?;;A column that uniquely identifies a row
+Paris;;;Capital of France        <- reversed: asked both ways
+Explain 3NF;;                    <- no answer yet: answer it at first review
+
+> [!question] What does ACID stand for?
+
+> [!answer]-
+> Atomicity, consistency, isolation, durability.
+```
+
+- A note tagged `#card` is one card: its title is the question and its body the answer.
+- Tags under `#review/` name decks, so `#review/dbms` puts a note's cards in the `dbms` deck.
+- Cards in code blocks, math blocks and `%%` comments are ignored.
+- Callout types and tags can be changed in **Settings → Spaced Recall**.
+
+Each card gets a block ID such as `^k3x9ab` so its history survives edits and moves. IDs are added to a note you edit once you leave it, or on demand with **Add card IDs to current note** or **Add card IDs to all notes**. A whole-note card keeps its ID in the `sr-id` property.
+
+## Scheduling
+
+Due dates come from [FSRS](https://github.com/open-spaced-repetition/ts-fsrs), set up under **Settings → Spaced Recall → Scheduling**:
+
+- **Target retention**: the chance that you still remember a card when it comes due. 90% by default.
+- **Answer buttons**: Again, Hard, Good and Easy, or just Again and Good.
+- **Vary due dates** and **Even out daily reviews**: intervals of about three days or more can move a little, towards the day with the fewest cards due.
+- **Weights**: the FSRS-7 defaults, or paste your own. 34 weights use FSRS-7. 21, 19 or 17 weights, from FSRS-6, 5 or 4.5, use FSRS-6.
+
+A card's schedule is never saved. It is worked out from the review history, so changing the target retention or weights moves the due dates of cards you have already reviewed.
+
+### Where review history lives
+
+History is kept in the plugin folder, never in your notes:
+
+- `reviews/<device-id>.jsonl`: one file per device. A device only ever appends to its own file, so Git, iCloud and Obsidian Sync never see two devices change the same file. Card state is the replay of all devices' files, merged by time.
+- `cache/<device-id>.json`: a per-device snapshot for a fast start. It is safe to delete and is rebuilt from the logs.
 
 ## Roadmap
 
