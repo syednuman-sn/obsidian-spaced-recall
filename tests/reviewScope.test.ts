@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { passesFilter } from '../src/review/scope';
+import { passesFilter, readScope } from '../src/review/scope';
 import type { ReviewEntry } from '../src/storage/replay';
 
 const at = (day: number, hour: number) => new Date(2026, 0, day, hour).getTime();
@@ -27,5 +27,18 @@ describe('passesFilter', () => {
 		expect(failed([review(at(6, 0), 1), review(at(7, 9), 3)])).toBe(true);
 		expect(failed([review(at(5, 23), 1), review(at(7, 9), 2)])).toBe(false);
 		expect(failed([])).toBe(false);
+	});
+});
+
+describe('readScope', () => {
+	it('takes a scope that a view was opened with', () => {
+		expect(readScope({ deck: 'dbms', filter: 'all' })).toEqual({ deck: 'dbms', filter: 'all' });
+		expect(readScope({ deck: null, filter: 'failed', extra: 1 })).toEqual({ deck: null, filter: 'failed' });
+	});
+
+	it('takes nothing else for one', () => {
+		for (const state of [undefined, null, {}, { deck: 'dbms' }, { deck: 3, filter: 'all' }, { deck: null, filter: 'due' }]) {
+			expect(readScope(state)).toBeNull();
+		}
 	});
 });

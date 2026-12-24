@@ -15,8 +15,8 @@ describe('parseWeights', () => {
 		expect(parseWeights(format(FSRS6_DEFAULT_WEIGHTS))).toEqual({ ok: true, weights: [...FSRS6_DEFAULT_WEIGHTS] });
 	});
 
-	it('goes back to the defaults when the text is empty', () => {
-		expect(parseWeights('  ')).toEqual({ ok: true, weights: DEFAULT_WEIGHTS });
+	it('takes empty text, which means the defaults', () => {
+		expect(parseWeights('  ')).toEqual({ ok: true, weights: [] });
 	});
 
 	it('accepts older FSRS-5 weights', () => {

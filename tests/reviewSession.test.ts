@@ -20,7 +20,7 @@ async function setup(text: string, decks: SpacedRecallSettings['decks'] = {}) {
 		index.setNote(path, indexNote(body, { path, title: 'a', tags: [], frontmatter: null, editedAt: T0 }, settings));
 	setNote(text);
 	const adapter = new MemoryAdapter();
-	const store = new ReviewStore(adapter, 'p', 'dev', () => time.now);
+	const store = new ReviewStore(adapter, () => adapter.vaultFiles(), '.plugin', 'phone', () => time.now);
 	const scheduler = new ReviewScheduler(store, () => settings, cardsInDecks(index, () => settings), () => time.now);
 	await scheduler.configure();
 	const session = new ReviewSession(index, scheduler, () => settings, () => time.now);
@@ -331,6 +331,112 @@ describe('ReviewSession grading', () => {
 		expect(session.current?.key).toBe('one');
 		adapter.append = append;
 		expect(await session.grade(4)).toBe(true);
+	});
+});
+
+describe('ReviewSession.undo', () => {
+	it('brings the last card back with its answer, to be graded again', async () => {
+		const { session, store } = await setup('a;;x ^one\nb;;y ^two');
+		session.start();
+		await answer(session, 1);
+		expect(session.current?.key).toBe('two');
+
+		expect(await session.undo()).toBe(true);
+		expect(session.current?.key).toBe('one');
+		expect(session.revealed).toBe(true);
+		expect(session.reviewed).toBe(0);
+		expect(session.counts()).toEqual({ due: 0, new: 2, learning: 0, early: 0 });
+
+		await session.grade(4);
+		expect(store.get('one')?.reviews.map((r) => r.rating)).toEqual([4]);
+		expect(session.current?.key).toBe('two');
+		expect(session.revealed).toBe(false);
+	});
+
+	it('goes back one grade at a time, as far as the start of the session', async () => {
+		const { session } = await setup('a;;x ^one\nb;;y ^two');
+		session.start();
+		expect(session.canUndo).toBe(false);
+		await answerAll(session);
+		expect(session.canUndo).toBe(true);
+		await session.undo();
+		expect(session.current?.key).toBe('two');
+		await session.undo();
+		expect(session.current?.key).toBe('one');
+		expect(session.canUndo).toBe(false);
+		expect(await session.undo()).toBe(false);
+	});
+
+	it('takes back only one grade if asked twice at once', async () => {
+		const { session, store } = await setup('a;;x ^one\nb;;y ^two');
+		session.start();
+		await answerAll(session);
+		expect(await Promise.all([session.undo(), session.undo()])).toEqual([true, false]);
+		expect(session.current?.key).toBe('two');
+		expect(store.get('one')?.reviews).toHaveLength(1);
+	});
+
+	it('is only about grades from the session that is open', async () => {
+		const { session } = await setup(DECKS);
+		session.start();
+		await answer(session, 4);
+		session.start({ deck: 'os', filter: 'all' });
+		expect(await session.undo()).toBe(false);
+	});
+
+	it('brings back a card that came up early, and goes on with the others', async () => {
+		const { session } = await setup('a;;x #review/os ^a\nb;;x #review/os ^b', { os: { newPerDay: 0 } });
+		session.start();
+		session.continueEarly();
+		expect(await answerAll(session)).toEqual(['a', 'b']);
+		await session.undo();
+		await session.undo();
+		expect(session.current?.key).toBe('a');
+		expect(session.counts()).toMatchObject({ early: 2 });
+		expect(await answerAll(session)).toEqual(['a', 'b']);
+	});
+
+	it('gives back the place that the card took in the daily limit', async () => {
+		const { session } = await setup('a;;x #review/os ^a\nb;;x #review/os ^b', { os: { newPerDay: 1 } });
+		session.start();
+		await answer(session, 4);
+		expect(session.current).toBeNull();
+		await session.undo();
+		expect(session.current?.key).toBe('a');
+	});
+
+	it('logs the time that the first attempt took as well', async () => {
+		const { session, store, time } = await setup('a;;x ^one\nb;;y ^two');
+		session.start();
+		time.now += 4000;
+		await answer(session, 1);
+		time.now += 60 * MIN;
+		await session.undo();
+		time.now += 1500;
+		await session.grade(3);
+		expect(store.get('one')?.reviews[0]?.durationMs).toBe(5500);
+	});
+
+	it('goes on with the next card if the last one is gone', async () => {
+		const { session, store, setNote } = await setup('a;;x ^one\nb;;y ^two');
+		session.start();
+		await answer(session, 1);
+		setNote('b;;y ^two');
+		expect(await session.undo()).toBe(true);
+		expect(store.get('one')?.reviews ?? []).toEqual([]);
+		expect(session.current?.key).toBe('two');
+		expect(session.revealed).toBe(false);
+	});
+
+	it('changes nothing if it could not be saved', async () => {
+		const { session, store, adapter } = await setup('a;;x ^one\nb;;y ^two');
+		session.start();
+		await answer(session, 1);
+		adapter.append = () => Promise.reject(new Error('disk full'));
+		await expect(session.undo()).rejects.toThrow('disk full');
+		expect(store.get('one')?.reviews).toHaveLength(1);
+		expect(session.current?.key).toBe('two');
+		expect(session.canUndo).toBe(true);
 	});
 });
 

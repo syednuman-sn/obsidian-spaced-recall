@@ -1,22 +1,22 @@
-import { Component, ItemView, MarkdownRenderer, Notice, Scope, setIcon, WorkspaceLeaf } from 'obsidian';
+import { Component, ItemView, Menu, Notice, Scope, ViewStateResult, WorkspaceLeaf } from 'obsidian';
 import { NO_DECK } from '../cards/decks';
-import { parserOptions } from '../cards/noteCards';
-import { findCard } from '../cards/parser';
 import type SpacedRecallPlugin from '../main';
-import { cardContext, CardContext } from '../review/cardContext';
 import { cardText } from '../review/cardText';
 import { intervalLabel } from '../review/intervalLabel';
 import { keyAction, ReviewAction } from '../review/keys';
-import type { ReviewScope } from '../review/scope';
+import { readScope, ReviewScope } from '../review/scope';
 import { ReviewSession, SessionCard } from '../review/session';
 import { countsText } from '../review/sessionText';
 import type { CardPhase } from '../scheduling/cardScheduler';
+import { isLeech } from '../scheduling/progress';
+import { renderContext } from './contextPanel';
 import { renderDone } from './doneScreen';
+import { addKeyButton } from './keyButton';
+import { renderMarkdown } from './markdown';
 import { openCard } from './openCard';
+import { DASHBOARD_ICON, openDashboard, REVIEW_ICON, REVIEW_VIEW_TYPE } from './openView';
+import { setSuspended } from './setSuspended';
 import { ReviewToolbar } from './reviewToolbar';
-
-export const REVIEW_VIEW_TYPE = 'spaced-recall-review';
-export const REVIEW_ICON = 'brain';
 
 /** How often an idle pane checks whether a card has come due. */
 const IDLE_CHECK_MS = 15_000;
@@ -27,18 +27,6 @@ const PHASE_LABELS: Record<CardPhase, string> = {
 	review: 'Review',
 	relearning: 'Relearning',
 };
-
-/** Opens the review pane, or goes to it if it is open already. */
-export async function openReview(plugin: SpacedRecallPlugin): Promise<void> {
-	const { workspace } = plugin.app;
-	let leaf = workspace.getLeavesOfType(REVIEW_VIEW_TYPE)[0];
-	if (!leaf) {
-		leaf = workspace.getLeaf('tab');
-		await leaf.setViewState({ type: REVIEW_VIEW_TYPE, active: true });
-	}
-	await workspace.revealLeaf(leaf);
-	workspace.setActiveLeaf(leaf, { focus: true });
-}
 
 /** The review pane: asks one card at a time. What to ask and when is up to `ReviewSession`. */
 export class ReviewView extends ItemView {
@@ -74,8 +62,10 @@ export class ReviewView extends ItemView {
 	async onOpen(): Promise<void> {
 		this.contentEl.addClass('spaced-recall-review');
 		this.contentEl.createDiv({ cls: 'spaced-recall-done', text: 'Loading cards…' });
-		this.registerDomEvent(this.contentEl, 'click', (evt) => this.onLinkClick(evt));
+		this.addAction(DASHBOARD_ICON, 'Open dashboard', () => void openDashboard(this.plugin));
 		this.register(this.plugin.indexer.onUpdate(() => this.catchUp()));
+		this.register(this.plugin.reviews.onUpdate(() => this.catchUp()));
+		this.register(this.plugin.settingsListeners.add(() => this.catchUp(true)));
 		this.registerEvent(
 			this.app.workspace.on('active-leaf-change', (leaf) => {
 				if (leaf === this.leaf) void this.comeBack();
@@ -90,17 +80,40 @@ export class ReviewView extends ItemView {
 		void this.start();
 	}
 
+	/** Starts on other cards, if `state` names some. Not saved with the workspace, so that each start is about all cards. */
+	async setState(state: unknown, result: ViewStateResult): Promise<void> {
+		await super.setState(state, result);
+		const scope = readScope(state);
+		if (!scope) return;
+		const { current, scope: before } = this.session;
+		const isUnderWay = current !== null && before.deck === scope.deck && before.filter === scope.filter;
+		if (!this.ready) this.session.scope = scope;
+		else if (!isUnderWay) this.choose(scope);
+	}
+
 	async onClose(): Promise<void> {
 		// Saves replaying the logs at the next start.
 		if (this.hasReviewed) await this.plugin.reviews.saveCache();
 	}
 
+	onPaneMenu(menu: Menu, source: string): void {
+		super.onPaneMenu(menu, source);
+		const key = this.session.current?.key;
+		if (key === undefined) return;
+		menu.addItem((item) =>
+			item
+				.setTitle('Suspend this card')
+				.setIcon('pause')
+				.onClick(() => void this.suspend(key)),
+		);
+	}
+
 	private async start(): Promise<void> {
 		await this.plugin.whenReady;
-		await this.plugin.refreshReviews();
+		await this.plugin.logs.check();
 		await this.plugin.indexer.writePendingIds();
 		this.ready = true;
-		this.session.start();
+		this.session.start(this.session.scope);
 		this.render();
 	}
 
@@ -112,7 +125,7 @@ export class ReviewView extends ItemView {
 	}
 
 	/** Takes in changed notes, and changed settings if `redraw` is true, since those can change any part of the pane. */
-	catchUp(redraw = false): void {
+	private catchUp(redraw = false): void {
 		if (!this.ready) return;
 		const key = this.session.current?.key;
 		const changed = this.session.refresh();
@@ -155,21 +168,29 @@ export class ReviewView extends ItemView {
 				if (current) await openCard(this.app, current.card, this.plugin.settings);
 				break;
 			case 'grade':
-				await this.grade(action);
+				await this.finish(this.session.grade(action.rating), 'Could not save this review. Try again.');
+				break;
+			case 'undo':
+				await this.finish(this.session.undo(), 'Could not take back the last grade. Try again.');
 				break;
 		}
 	}
 
-	private async grade({ rating }: Extract<ReviewAction, { type: 'grade' }>): Promise<void> {
+	/** Shows the next card once a change is saved, or says what went wrong. */
+	private async finish(change: Promise<boolean>, problem: string): Promise<void> {
 		try {
-			if (!(await this.session.grade(rating))) return;
+			if (!(await change)) return;
 		} catch (error) {
 			console.error('Spaced Recall: could not save a review', error);
-			new Notice('Could not save this review. Try again.');
+			new Notice(problem);
 			return;
 		}
 		this.hasReviewed = true;
 		this.showNext();
+	}
+
+	private async suspend(key: string): Promise<void> {
+		if (await setSuspended(this.plugin, key, true)) new Notice('Card suspended. You can bring it back from the dashboard.');
 	}
 
 	private choose(scope: ReviewScope): void {
@@ -191,16 +212,19 @@ export class ReviewView extends ItemView {
 		this.toolbar = rendered.addChild(new ReviewToolbar(this.contentEl, this.plugin, this.session.scope, (scope) => this.choose(scope)));
 		if (current) {
 			this.toolbar.setCounts(countsText(this.session.counts()));
-			this.renderCard(current);
+			this.renderCard(current, rendered);
 		} else {
-			renderDone(this.contentEl, rendered, this.plugin, this.session, () => {
-				this.session.continueEarly();
-				this.showNext();
+			renderDone(this.contentEl, rendered, this.plugin, this.session, {
+				goOn: () => {
+					this.session.continueEarly();
+					this.showNext();
+				},
+				undo: () => void this.act({ type: 'undo' }),
 			});
 		}
 	}
 
-	private renderCard(current: SessionCard): void {
+	private renderCard(current: SessionCard, owner: Component): void {
 		const { card, side } = current;
 		const { question, answer, plainQuestion } = cardText(card, side);
 
@@ -209,83 +233,50 @@ export class ReviewView extends ItemView {
 		for (const { name } of card.decks) if (name !== NO_DECK) header.createSpan({ text: name });
 		if (card.temporary) header.createSpan({ text: `#${this.plugin.settings.temporaryTag}` });
 		if (card.format === 'reversed') header.createSpan({ text: side === 'reverse' ? 'Back to front' : 'Front to back' });
+		const schedule = this.plugin.scheduler.get(current.key);
+		if (isLeech(schedule, this.plugin.settings.leechThreshold)) {
+			const tip = `Forgotten ${schedule.lapses} times. Try to rewrite it or split it up.`;
+			header.createSpan({ cls: 'spaced-recall-leech', text: 'Often forgotten', attr: { 'aria-label': tip } });
+		}
 
 		const body = this.contentEl.createDiv({ cls: 'spaced-recall-body' });
-		if (this.contextShown) void this.renderContext(body.createDiv({ cls: 'spaced-recall-context' }), current);
+		if (this.contextShown) void renderContext(body.createDiv({ cls: 'spaced-recall-context' }), owner, this.plugin, card);
 		const questionEl = body.createDiv({ cls: 'spaced-recall-question' });
 		if (plainQuestion) questionEl.setText(question);
-		else this.renderMarkdown(question, questionEl, card.path);
+		else renderMarkdown(this.app, owner, question, questionEl, card.path);
 
 		if (this.session.revealed) {
 			const answerEl = body.createDiv({ cls: 'spaced-recall-answer' });
-			if (card.emptyAnswer) this.renderNoAnswer(answerEl);
-			else this.renderMarkdown(answer, answerEl, card.path);
+			if (card.emptyAnswer) this.renderNoAnswer(answerEl, owner);
+			else renderMarkdown(this.app, owner, answer, answerEl, card.path);
 		}
-		this.renderFooter();
+		this.renderFooter(owner);
 	}
 
-	private renderNoAnswer(el: HTMLElement): void {
+	private renderNoAnswer(el: HTMLElement, owner: Component): void {
 		el.createEl('p', { text: 'This card has no answer yet. Write it in the note, then come back and grade yourself.' });
-		this.actionButton(el, 'Write the answer', 'E', { type: 'edit' }).addClass('mod-cta');
+		this.actionButton(el, owner, 'Write the answer', 'E', { type: 'edit' }).addClass('mod-cta');
 	}
 
-	private renderFooter(): void {
+	private renderFooter(owner: Component): void {
 		const footer = this.contentEl.createDiv({ cls: 'spaced-recall-footer' });
 		const main = footer.createDiv({ cls: 'spaced-recall-buttons' });
 		if (this.session.revealed) {
 			this.session.choices().forEach((choice, i) => {
-				const button = this.actionButton(main, choice.label, String(i + 1), { type: 'grade', rating: choice.rating });
+				const button = this.actionButton(main, owner, choice.label, String(i + 1), { type: 'grade', rating: choice.rating });
 				button.addClass(`spaced-recall-grade-${choice.rating}`);
 				button.createDiv({ cls: 'spaced-recall-interval', text: intervalLabel(choice.intervalDays) });
 			});
 		} else {
-			this.actionButton(main, 'Show answer', 'Space', { type: 'reveal' }).addClass('mod-cta');
+			this.actionButton(main, owner, 'Show answer', 'Space', { type: 'reveal' }).addClass('mod-cta');
 		}
 		const extra = footer.createDiv({ cls: 'spaced-recall-buttons spaced-recall-extra' });
-		this.actionButton(extra, this.contextShown ? 'Hide context' : 'Show context', 'C', { type: 'context' });
-		this.actionButton(extra, 'Open in note', 'E', { type: 'edit' });
+		this.actionButton(extra, owner, this.contextShown ? 'Hide context' : 'Show context', 'C', { type: 'context' });
+		this.actionButton(extra, owner, 'Open in note', 'E', { type: 'edit' });
+		this.actionButton(extra, owner, 'Undo', 'U', { type: 'undo' }).disabled = !this.session.canUndo;
 	}
 
-	private actionButton(parent: HTMLElement, label: string, key: string, action: ReviewAction): HTMLButtonElement {
-		const button = parent.createEl('button');
-		button.createSpan({ text: label });
-		button.createEl('kbd', { cls: 'spaced-recall-key', text: key });
-		this.rendered?.registerDomEvent(button, 'click', () => void this.act(action));
-		return button;
-	}
-
-	private renderMarkdown(markdown: string, el: HTMLElement, path: string): void {
-		if (!this.rendered) return;
-		el.addClass('markdown-rendered');
-		MarkdownRenderer.render(this.app, markdown, el, path, this.rendered).catch((error: unknown) => {
-			console.error('Spaced Recall: could not render a card', error);
-			el.setText(markdown);
-		});
-	}
-
-	private async renderContext(el: HTMLElement, { card }: SessionCard): Promise<void> {
-		const pathEl = el.createDiv({ cls: 'spaced-recall-path', text: card.path.replace(/\.md$/, '').split('/').join(' / ') });
-		const file = this.app.vault.getFileByPath(card.path);
-		const text = file ? await this.app.vault.cachedRead(file) : '';
-		const found = findCard(text, card, parserOptions(this.plugin.settings));
-		// The next card may be on screen by now.
-		if (!found || !el.isConnected) return;
-		const context: CardContext = cardContext(text, found);
-		for (const heading of context.headings) {
-			setIcon(pathEl.createSpan({ cls: 'spaced-recall-separator' }), 'chevron-right');
-			pathEl.createSpan({ text: heading });
-		}
-		if (context.before) this.renderMarkdown(context.before, el.createDiv(), card.path);
-		if (context.before || context.after) el.createDiv({ cls: 'spaced-recall-here', text: 'This card' });
-		if (context.after) this.renderMarkdown(context.after, el.createDiv(), card.path);
-	}
-
-	/** Obsidian follows links only in its own views. */
-	private onLinkClick(evt: MouseEvent): void {
-		const link = (evt.target as HTMLElement).closest('a.internal-link');
-		const href = link?.getAttribute('data-href') ?? link?.getAttribute('href');
-		if (!href || evt.defaultPrevented) return;
-		evt.preventDefault();
-		void this.app.workspace.openLinkText(href, this.session.current?.card.path ?? '', 'tab');
+	private actionButton(parent: HTMLElement, owner: Component, label: string, key: string, action: ReviewAction): HTMLButtonElement {
+		return addKeyButton(parent, owner, label, key, () => void this.act(action));
 	}
 }

@@ -1,5 +1,6 @@
 import { App, debounce, PluginSettingTab, Setting } from 'obsidian';
 import type SpacedRecallPlugin from '../main';
+import { addAdvancedSettings } from './advancedSettings';
 import { addDeckSettings } from './deckSettings';
 import { parseList, parseTag } from './parseSetting';
 import { addSchedulingSettings } from './schedulingSettings';
@@ -69,6 +70,17 @@ export class SpacedRecallSettingTab extends PluginSettingTab {
 		this.stopFollowing();
 		this.stopFollowing = addDeckSettings(containerEl, this.plugin, this.reindex);
 		addSchedulingSettings(containerEl, this.plugin);
+
+		new Setting(containerEl).setName('Review history').setHeading();
+
+		const { folder } = this.plugin.reviews;
+		const place =
+			folder === ''
+				? 'at the top of your vault. Obsidian does not list them there.'
+				: `in "${folder}". You can rename or move this folder like any other. It looks empty, as Obsidian does not list this kind of file.`;
+		new Setting(containerEl).setName('Folder').setDesc(`Your reviews are kept ${place} If you use Obsidian Sync, turn on "Sync all other types" on each device.`);
+
+		addAdvancedSettings(containerEl, this.plugin);
 	}
 
 	hide(): void {

@@ -3,15 +3,11 @@ import { deckLabel, DeckRow } from '../decks/deckList';
 import { changeDeck, deckRetention, DeckSettings, deckSettings, includesTemporary, isShuffled } from '../decks/deckRules';
 import type SpacedRecallPlugin from '../main';
 import { RETENTION_LIMITS } from '../settings';
+import { addNumberField, NumberFieldOptions } from './numberField';
 
-interface NumberField {
+interface NumberSetting extends NumberFieldOptions {
 	name: string;
 	desc: string;
-	value: number | undefined;
-	/** What applies while the field is empty. */
-	placeholder: string;
-	min: number;
-	max?: number;
 	change: (value: number | undefined) => DeckSettings;
 }
 
@@ -94,24 +90,8 @@ export class DeckModal extends Modal {
 			);
 	}
 
-	private addNumber({ name, desc, value, placeholder, min, max, change }: NumberField): void {
-		new Setting(this.contentEl)
-			.setName(name)
-			.setDesc(desc)
-			.addText((text) => {
-				const { inputEl } = text;
-				inputEl.addClass('spaced-recall-number');
-				inputEl.type = 'number';
-				inputEl.min = String(min);
-				if (max !== undefined) inputEl.max = String(max);
-				text.setPlaceholder(placeholder)
-					.setValue(value === undefined ? '' : String(value))
-					.onChange(async (next) => {
-						const { valid } = inputEl.validity;
-						inputEl.toggleClass('spaced-recall-invalid', !valid);
-						if (valid) await this.save(change(next === '' ? undefined : Number(next)));
-					});
-			});
+	private addNumber({ name, desc, change, ...field }: NumberSetting): void {
+		addNumberField(new Setting(this.contentEl).setName(name).setDesc(desc), field, (value) => this.save(change(value)));
 	}
 
 	private async save(change: DeckSettings): Promise<void> {

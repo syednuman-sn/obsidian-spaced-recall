@@ -1,9 +1,6 @@
 import type { IndexStats } from '../cards/cardIndex';
 import type { ScheduleSummary } from '../scheduling/reviewScheduler';
-
-function plural(n: number, noun: string): string {
-	return `${n} ${noun}${n === 1 ? '' : 's'}`;
-}
+import { plural } from '../utils/plural';
 
 /**
  * The text of the card count. Cards and reviews are different numbers: a

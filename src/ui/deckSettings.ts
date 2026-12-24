@@ -1,6 +1,6 @@
 import { Setting, ToggleComponent } from 'obsidian';
 import { NO_DECK } from '../cards/decks';
-import { deckLabel, DeckRow, deckSummary, listDecks } from '../decks/deckList';
+import { deckLabel, DeckRow, deckSummary, listDecks, shortDeckLabel } from '../decks/deckList';
 import { changeDeck, deckSettings, isDeckOn } from '../decks/deckRules';
 import type SpacedRecallPlugin from '../main';
 import type { DeckSource } from '../settings';
@@ -79,13 +79,12 @@ function drawDecks(el: HTMLElement, plugin: SpacedRecallPlugin, onChange: () => 
 /** Adds one deck and returns a function that brings its row up to date. */
 function addDeck(el: HTMLElement, plugin: SpacedRecallPlugin, row: DeckRow, onChange: () => void): () => void {
 	const { settings } = plugin;
-	const label = deckLabel(row);
-	const setting = new Setting(el).setName(label.slice(label.lastIndexOf('/') + 1));
+	const setting = new Setting(el).setName(shortDeckLabel(row));
 	setting.settingEl.setCssProps({ '--spaced-recall-depth': String(row.depth) });
 	setting.addExtraButton((button) =>
 		button
 			.setIcon('settings')
-			.setTooltip(`Settings for ${label}`)
+			.setTooltip(`Settings for ${deckLabel(row)}`)
 			.onClick(() => new DeckModal(plugin, row, onChange).open()),
 	);
 

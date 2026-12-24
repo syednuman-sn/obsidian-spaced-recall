@@ -1,15 +1,14 @@
 import { parseSideKey } from '../cards/blockIds';
 import type { CardIndex } from '../cards/cardIndex';
 import type { CardSide, IndexedCard } from '../cards/types';
-import { DailyLimits, usedToday } from '../decks/dailyLimits';
-import { openDecks } from '../decks/deckRules';
 import type { CardPhase } from '../scheduling/cardScheduler';
 import { localDay } from '../scheduling/days';
 import type { GradeChoice, ReviewScheduler } from '../scheduling/reviewScheduler';
 import type { SpacedRecallSettings } from '../settings';
 import type { ReviewRating } from '../storage/events';
-import { Candidate, groupQueue, keepSidesApart, QueueGroups } from './queue';
-import { EVERYTHING, passesFilter, ReviewScope } from './scope';
+import { Outlook, Snapshot } from './outlook';
+import { Candidate, keepSidesApart } from './queue';
+import { EVERYTHING, ReviewScope } from './scope';
 
 /** Longer than this, the user was probably away, so it would spoil the statistics. */
 const MAX_ANSWER_MS = 60_000;
@@ -22,11 +21,13 @@ export interface SessionCard {
 	phase: CardPhase;
 }
 
-/** The cards a session is about, as they stand now. */
-interface Outlook {
-	groups: QueueGroups;
-	/** How many more there are that no deck lets through. */
-	paused: number;
+/** A grade that `undo` can take back. */
+interface GivenGrade {
+	key: string;
+	/** The ID of its log entry. */
+	entry: string;
+	durationMs: number;
+	early: boolean;
 }
 
 /**
@@ -37,13 +38,14 @@ interface Outlook {
 export class ReviewSession {
 	current: SessionCard | null = null;
 	revealed = false;
-	/** Grades given since the session started. */
-	reviewed = 0;
 	scope: ReviewScope = EVERYTHING;
+	/** Grades given since the session started. */
+	private given: GivenGrade[] = [];
 	/** True while going on with cards that need not come up today. */
 	private early = false;
 	private startedAt = 0;
 	private shownAt = 0;
+	/** The card answered last. Its other side should not come right after it. */
 	private lastBlockId: string | null = null;
 	private saving = false;
 	private outlook: Outlook;
@@ -57,11 +59,20 @@ export class ReviewSession {
 		this.outlook = this.look();
 	}
 
+	/** How many grades were given since the session started. */
+	get reviewed(): number {
+		return this.given.length;
+	}
+
+	get canUndo(): boolean {
+		return this.given.length > 0;
+	}
+
 	/** Starts a session about `scope` and moves to its first card, or to none when nothing is left for now. */
 	start(scope: ReviewScope = EVERYTHING): void {
 		this.scope = scope;
 		this.startedAt = this.clock();
-		this.reviewed = 0;
+		this.given = [];
 		this.early = false;
 		this.advance();
 	}
@@ -86,17 +97,36 @@ export class ReviewSession {
 	 * throws and stays on the card.
 	 */
 	async grade(rating: ReviewRating): Promise<boolean> {
-		const { current } = this;
+		const { current, early } = this;
 		if (!current || !this.revealed || this.saving) return false;
-		this.saving = true;
-		try {
-			await this.scheduler.grade(current.key, rating, Math.min(this.clock() - this.shownAt, MAX_ANSWER_MS));
-		} finally {
-			this.saving = false;
-		}
-		this.reviewed++;
+		const { key } = current;
+		const durationMs = Math.min(this.clock() - this.shownAt, MAX_ANSWER_MS);
+		const entry = await this.save(() => this.scheduler.grade(key, rating, durationMs));
+		this.given.push({ key, entry, durationMs, early });
 		this.lastBlockId = current.card.blockId;
 		this.advance();
+		return true;
+	}
+
+	/**
+	 * Takes back the last grade and goes back to its card, with the answer
+	 * shown. Returns false, doing nothing, if there is none or another one is
+	 * being saved. If saving fails it throws and stays where it was.
+	 */
+	async undo(): Promise<boolean> {
+		const last = this.given[this.given.length - 1];
+		if (!last || this.saving) return false;
+		await this.save(() => this.scheduler.undo(last.key, last.entry));
+		this.given.pop();
+		this.early = last.early;
+		const card = this.lookFor(last.key);
+		if (card) {
+			this.current = toSessionCard(card);
+			this.revealed = true;
+			this.shownAt = this.clock() - last.durationMs;
+		} else {
+			this.advance();
+		}
 		return true;
 	}
 
@@ -108,8 +138,7 @@ export class ReviewSession {
 	refresh(): boolean {
 		if (this.saving) return false;
 		const before = this.current;
-		this.outlook = this.look(before?.key);
-		const now = this.queue().find(({ key }) => key === before?.key);
+		const now = this.lookFor(before?.key);
 		if (!before || !now) {
 			this.advance();
 			return before !== null || this.current !== null;
@@ -164,6 +193,22 @@ export class ReviewSession {
 		return keepSidesApart([...steps, ...reviews, ...fresh, ...early, ...soon], this.lastBlockId);
 	}
 
+	/** Keeps other actions out while something is being saved. */
+	private async save<T>(task: () => Promise<T>): Promise<T> {
+		this.saving = true;
+		try {
+			return await task();
+		} finally {
+			this.saving = false;
+		}
+	}
+
+	/** Looks again at what is left. Returns the card with this key if it still comes up. */
+	private lookFor(cardKey: string | undefined): Candidate | undefined {
+		this.outlook = this.look(cardKey);
+		return this.queue().find(({ key }) => key === cardKey);
+	}
+
 	private advance(): void {
 		this.outlook = this.look();
 		const [next] = this.queue();
@@ -173,35 +218,8 @@ export class ReviewSession {
 		this.shownAt = this.clock();
 	}
 
-	/**
-	 * Goes through the vault for the cards in the scope. The one on screen goes
-	 * first, so that a card added before it cannot take its place in the limits.
-	 */
 	private look(onScreen?: string): Outlook {
-		const now = this.clock();
-		const { decks } = this.settings();
-		const { deck, filter } = this.scope;
-		const limits = new DailyLimits(decks);
-		const candidates: Candidate[] = [];
-		let paused = 0;
-		for (const { key, card } of this.index.sides()) {
-			const history = this.scheduler.history(key);
-			const reviews = history?.reviews ?? [];
-			const used = usedToday(reviews, now);
-			if (used) limits.spend(used, card.decks);
-
-			const inScope = deck === null ? card.decks : card.decks.filter(({ keys }) => keys.includes(deck));
-			if (inScope.length === 0 || history?.suspended || !passesFilter(filter, card, reviews, now)) continue;
-			const through = openDecks({ decks: inScope, temporary: card.temporary }, decks);
-			if (through.length === 0) {
-				paused++;
-				continue;
-			}
-			const candidate = { key, card, through, schedule: this.scheduler.get(key) };
-			if (key === onScreen) candidates.unshift(candidate);
-			else candidates.push(candidate);
-		}
-		return { groups: groupQueue(candidates, decks, limits, now), paused };
+		return new Snapshot(this.index, this.scheduler, this.settings().decks, this.clock()).look(this.scope, onScreen);
 	}
 }
 

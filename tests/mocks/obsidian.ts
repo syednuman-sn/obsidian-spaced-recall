@@ -83,7 +83,11 @@ export class TFile extends TAbstractFile {
 }
 
 export class Notice {
-	constructor(public message: string) {}
+	/** What the user was told, oldest first. */
+	static shown: string[] = [];
+	constructor(public message: string) {
+		Notice.shown.push(message);
+	}
 }
 
 export class PluginSettingTab {

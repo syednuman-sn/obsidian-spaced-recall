@@ -1,4 +1,4 @@
-import { LogEvent, ReviewRating } from './events';
+import { LogEvent, ReviewRating, UndoEvent } from './events';
 
 /** One review in a card's history, in the shape ts-fsrs needs to replay it. */
 export interface ReviewEntry {
@@ -37,7 +37,8 @@ export function compareEvents(a: EventOrder, b: EventOrder): number {
 	return 0;
 }
 
-function eventKey(e: LogEvent): string {
+/** Tells an event from every other one, since an `id` is unique only within its device. */
+export function eventKey(e: Pick<LogEvent, 'device' | 'id'>): string {
 	return `${e.device}\u0000${e.id}`;
 }
 
@@ -59,8 +60,8 @@ export function mergeLogs(logs: LogEvent[][]): LogEvent[] {
 	return merged.sort(compareEvents);
 }
 
-/** Applies one event to the state. Events must arrive in `compareEvents` order. */
-export function applyEvent(state: ReviewState, event: LogEvent): void {
+/** Applies one event to the state. Events must arrive in `compareEvents` order. An undo reaches back, so it takes a `replay`. */
+export function applyEvent(state: ReviewState, event: Exclude<LogEvent, UndoEvent>): void {
 	let card = state.get(event.card);
 	if (!card) {
 		card = { reviews: [], suspended: false, resetAt: null, lastEventAt: event.t };
@@ -88,9 +89,12 @@ export function applyEvent(state: ReviewState, event: LogEvent): void {
 	}
 }
 
-/** Rebuilds all card state from the merged logs of every device. */
-export function replay(logs: LogEvent[][]): ReviewState {
+/** Rebuilds all card state from the merged logs of every device, leaving out what was taken back. */
+export function replay(events: LogEvent[]): ReviewState {
+	const undone = new Set(events.flatMap((e) => (e.type === 'undo' ? eventKey({ device: e.device, id: e.undoes }) : [])));
 	const state: ReviewState = new Map();
-	for (const event of mergeLogs(logs)) applyEvent(state, event);
+	for (const event of events) {
+		if (event.type !== 'undo' && !undone.has(eventKey(event))) applyEvent(state, event);
+	}
 	return state;
 }

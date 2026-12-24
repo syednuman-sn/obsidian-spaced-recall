@@ -1,7 +1,7 @@
 /**
  * Review log events. Each device appends these, one JSON object per line, to
- * its own `reviews/<device-id>.jsonl`. Card state is never stored as the
- * source of truth: it is always the replay of every device's log.
+ * its own log. Card state is never stored as the source of truth: it is always
+ * the replay of every device's log.
  *
  * Ratings use the same numbers as ts-fsrs `Grade` (Again 1, Hard 2, Good 3,
  * Easy 4).
@@ -16,7 +16,7 @@ interface EventBase {
 	v: number;
 	/** Unique within the device that wrote it. */
 	id: string;
-	/** The device that wrote it, which is also the log file's name. */
+	/** The device that wrote it, which is also in the log file's name. */
 	device: string;
 	/** When it happened, in milliseconds since the epoch. Replay orders by this. */
 	t: number;
@@ -42,14 +42,22 @@ export interface SuspendEvent extends EventBase {
 	type: 'suspend' | 'unsuspend';
 }
 
-export type LogEvent = ReviewEvent | ResetEvent | SuspendEvent;
+/** Takes back an earlier event of the same device, such as a wrong grade. */
+export interface UndoEvent extends EventBase {
+	type: 'undo';
+	/** The `id` of the event it takes back. */
+	undoes: string;
+}
+
+export type LogEvent = ReviewEvent | ResetEvent | SuspendEvent | UndoEvent;
 
 /** What a caller supplies; the store fills in id, device, time and version. */
 export type NewLogEvent =
 	| { type: 'review'; card: string; rating: ReviewRating; durationMs?: number; due?: number }
-	| { type: 'reset' | 'suspend' | 'unsuspend'; card: string };
+	| { type: 'reset' | 'suspend' | 'unsuspend'; card: string }
+	| { type: 'undo'; card: string; undoes: string };
 
-const TYPES = new Set(['review', 'reset', 'suspend', 'unsuspend']);
+const TYPES = new Set(['review', 'reset', 'suspend', 'unsuspend', 'undo']);
 
 export function serializeEvent(event: LogEvent): string {
 	return JSON.stringify(event);
@@ -96,6 +104,7 @@ export function parseEventLine(line: string, fileDevice: string): LogEvent | nul
 		if (typeof o.due === 'number' && Number.isFinite(o.due)) event.due = o.due;
 		return event;
 	}
+	if (o.type === 'undo') return typeof o.undoes === 'string' ? { ...base, type: 'undo', undoes: o.undoes } : null;
 	return { ...base, type: o.type as 'reset' | 'suspend' | 'unsuspend' };
 }
 

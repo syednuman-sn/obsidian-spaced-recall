@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { keyAction } from '../src/review/keys';
 
-const press = (key: string, over: Partial<KeyboardEvent> = {}) => ({ key, code: '', ctrlKey: false, metaKey: false, altKey: false, repeat: false, ...over });
+const press = (key: string, over: Partial<KeyboardEvent> = {}) => ({ key, code: '', ctrlKey: false, metaKey: false, altKey: false, shiftKey: false, repeat: false, ...over });
 
 const question = { asking: true, revealed: false, buttons: 4 } as const;
 const answer = { ...question, revealed: true };
@@ -37,6 +37,16 @@ describe('keyAction', () => {
 			expect(keyAction(press('d'), state)).toEqual({ type: 'deck' });
 			expect(keyAction(press('F'), state)).toEqual({ type: 'filter' });
 		}
+	});
+	it('takes back a grade with U or the usual undo shortcut, also when there is no card', () => {
+		for (const state of [question, answer, { ...question, asking: false }]) {
+			for (const undo of [press('u'), press('z', { ctrlKey: true }), press('z', { metaKey: true })]) {
+				expect(keyAction(undo, state)).toEqual({ type: 'undo' });
+			}
+		}
+		expect(keyAction(press('z', { ctrlKey: true, repeat: true }), answer)).toBeNull();
+		expect(keyAction(press('Z', { ctrlKey: true, shiftKey: true }), answer)).toBeNull();
+		expect(keyAction(press('z'), answer)).toBeNull();
 	});
 	it('does nothing else without a card', () => {
 		expect([' ', 'c', 'e', '1'].map((key) => keyAction(press(key), { ...question, asking: false }))).toEqual([null, null, null, null]);

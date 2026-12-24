@@ -1,12 +1,7 @@
 import { Setting } from 'obsidian';
 import type SpacedRecallPlugin from '../main';
-import { DEFAULT_WEIGHTS, modelForWeights, parseWeights } from '../scheduling/weights';
-import { RETENTION_LIMITS } from '../settings';
-
-function describeWeights(weights: readonly number[]): string {
-	const isDefault = weights.length === DEFAULT_WEIGHTS.length && weights.every((w, i) => w === DEFAULT_WEIGHTS[i]);
-	return isDefault ? 'Using the default weights.' : `Using your own weights (${modelForWeights(weights)}).`;
-}
+import { DEFAULT_SETTINGS, RETENTION_LIMITS } from '../settings';
+import { addNumberField } from './numberField';
 
 /** The scheduling section of the settings tab. */
 export function addSchedulingSettings(containerEl: HTMLElement, plugin: SpacedRecallPlugin): void {
@@ -62,22 +57,15 @@ export function addSchedulingSettings(containerEl: HTMLElement, plugin: SpacedRe
 			}),
 		);
 
-	const weights = new Setting(containerEl)
-		.setName('Weights')
-		.setDesc('Paste weights from an optimizer or another app to fit scheduling to your memory. Leave empty for the defaults. Changing them moves the due dates of existing cards.');
-	const status = weights.descEl.createDiv({ text: describeWeights(settings.weights) });
-	weights.addTextArea((area) => {
-		area.setValue(settings.weights.join(', ')).onChange(async (value) => {
-			const parsed = parseWeights(value);
-			status.toggleClass('mod-warning', !parsed.ok);
-			if (!parsed.ok) {
-				status.setText(`${parsed.error} Still using the previous weights.`);
-				return;
-			}
-			settings.weights = parsed.weights;
-			status.setText(describeWeights(parsed.weights));
+	const { leechThreshold } = DEFAULT_SETTINGS;
+	addNumberField(
+		new Setting(containerEl)
+			.setName('Often forgotten cards')
+			.setDesc('Point out a card once you have forgotten it this many times, so that you can rewrite or suspend it. Enter 0 to turn this off.'),
+		{ value: settings.leechThreshold, placeholder: String(leechThreshold), min: 0 },
+		async (value) => {
+			settings.leechThreshold = value ?? leechThreshold;
 			await plugin.saveSettings();
-		});
-		area.inputEl.rows = 5;
-	});
+		},
+	);
 }

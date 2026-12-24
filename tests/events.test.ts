@@ -15,6 +15,11 @@ describe('log lines', () => {
 		}
 	});
 
+	it('round-trips an undo', () => {
+		const undo = { v: 1, id: 'x', device: 'd', t: 5, card: 'c', type: 'undo' as const, undoes: 'e1' };
+		expect(parseEventLine(serializeEvent(undo), 'd')).toEqual(undo);
+	});
+
 	it('fills in the device from the file name when missing', () => {
 		expect(parseEventLine('{"id":"e","t":1,"card":"c","type":"reset"}', 'dev-b')).toMatchObject({ device: 'dev-b', v: 1 });
 	});
@@ -30,6 +35,7 @@ describe('log lines', () => {
 		['no card', '{"id":"e","t":1,"type":"reset"}'],
 		['no id', '{"t":1,"card":"c","type":"reset"}'],
 		['bad time', '{"id":"e","t":"soon","card":"c","type":"reset"}'],
+		['undo of nothing', '{"id":"e","t":1,"card":"c","type":"undo"}'],
 		['conflict marker', '<<<<<<< HEAD'],
 	])('rejects %s', (_name, line) => {
 		expect(parseEventLine(line, 'd')).toBeNull();

@@ -46,7 +46,12 @@ function fakeParse(text: string): FakeCache {
 	return cache;
 }
 
-/** A small in-memory vault with the events and methods the plugin uses. */
+/** The mock TFile takes a path. The real typings have no constructor arguments. */
+function newFile(path: string): TFile {
+	return new (TFile as unknown as new (path: string) => TFile)(path);
+}
+
+/** A small in-memory vault with the events and methods the plugin uses. Notes are in `files`, the rest in `adapter`. */
 export class FakeApp {
 	files = new Map<string, { file: TFile; text: string }>();
 	adapter = new MemoryAdapter();
@@ -63,6 +68,7 @@ export class FakeApp {
 		adapter: this.adapter,
 		on: (name: string, fn: Handler) => this.vaultEvents.on(name, fn),
 		getMarkdownFiles: () => [...this.files.values()].map((f) => f.file).filter((f) => f.extension === 'md'),
+		getFiles: () => [...[...this.files.values()].map((f) => f.file), ...this.adapter.vaultFiles().map(newFile)],
 		cachedRead: (file: TFile) => Promise.resolve(this.files.get(file.path)?.text ?? ''),
 		getAbstractFileByPath: (path: string) => this.files.get(path)?.file ?? null,
 		process: (file: TFile, fn: (data: string) => string) => {
@@ -106,8 +112,7 @@ export class FakeApp {
 
 	/** Adds a note without firing events, as if it existed before the plugin loaded. */
 	addNote(path: string, text: string, ctime = 0): TFile {
-		// The mock TFile takes a path; the real typings have no constructor arguments.
-		const file = new (TFile as unknown as new (path: string) => TFile)(path);
+		const file = newFile(path);
 		file.stat.ctime = ctime;
 		this.files.set(path, { file, text });
 		return file;
@@ -137,6 +142,19 @@ export class FakeApp {
 		if (!entry) return;
 		this.files.delete(path);
 		this.vaultEvents.trigger('delete', entry.file);
+	}
+
+	/** Adds a file other than a note, as a sync tool would. */
+	async syncIn(path: string, text: string): Promise<void> {
+		await this.adapter.write(path, text);
+		this.vaultEvents.trigger('create', newFile(path));
+	}
+
+	/** Deletes a folder that holds no notes, as the user can in the file explorer. */
+	removeFolder(folder: string): void {
+		const paths = this.adapter.vaultFiles().filter((path) => path.startsWith(`${folder}/`));
+		this.adapter.deleteFolder(folder);
+		for (const path of paths) this.vaultEvents.trigger('delete', newFile(path));
 	}
 
 	open(path: string | null): void {

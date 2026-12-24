@@ -9,6 +9,13 @@ function rev(device: string, t: number, card: string, rating: ReviewRating, id =
 function ev(device: string, t: number, card: string, type: 'reset' | 'suspend' | 'unsuspend', id = `e${++n}`): LogEvent {
 	return { v: 1, id, device, t, card, type };
 }
+function undo(device: string, t: number, card: string, undoes: string): LogEvent {
+	return { v: 1, id: `e${++n}`, device, t, card, type: 'undo', undoes };
+}
+/** The state that these logs add up to. */
+function stateOf(...logs: LogEvent[][]) {
+	return replay(mergeLogs(logs));
+}
 
 describe('mergeLogs', () => {
 	it('interleaves devices by timestamp', () => {
@@ -49,7 +56,7 @@ describe('replay', () => {
 	it('builds each card history from every device', () => {
 		const phone = [rev('phone', 100, 'card1', 3), rev('phone', 300, 'card1', 4)];
 		const laptop = [rev('laptop', 200, 'card1', 1, 'l1'), rev('laptop', 150, 'card2', 2)];
-		const state = replay([phone, laptop]);
+		const state = stateOf(phone, laptop);
 		expect(state.get('card1')?.reviews.map((r) => [r.t, r.rating, r.device])).toEqual([
 			[100, 3, 'phone'],
 			[200, 1, 'laptop'],
@@ -63,35 +70,56 @@ describe('replay', () => {
 		const a = [rev('a', 1, 'c', 3), ev('a', 4, 'c', 'suspend'), rev('a', 6, 'd', 2)];
 		const b = [rev('b', 2, 'c', 1), ev('b', 5, 'c', 'unsuspend'), ev('b', 3, 'd', 'reset')];
 		const c = [rev('c', 2, 'c', 4)];
-		const expected = replay([a, b, c]);
-		expect(replay([c, b, a])).toEqual(expected);
-		expect(replay([b, a, c])).toEqual(expected);
+		const expected = stateOf(a, b, c);
+		expect(stateOf(c, b, a)).toEqual(expected);
+		expect(stateOf(b, a, c)).toEqual(expected);
 	});
 
 	it('applies a reset only to reviews before it', () => {
-		const state = replay([[rev('a', 1, 'c', 3), rev('a', 2, 'c', 3)], [ev('b', 3, 'c', 'reset')], [rev('a', 4, 'c', 1)]]);
+		const state = stateOf([rev('a', 1, 'c', 3), rev('a', 2, 'c', 3)], [ev('b', 3, 'c', 'reset')], [rev('a', 4, 'c', 1)]);
 		expect(state.get('c')).toMatchObject({ resetAt: 3, reviews: [{ t: 4, rating: 1 }] });
 	});
 
 	it('lets the later of suspend and unsuspend win across devices', () => {
-		const suspendedLast = replay([[ev('a', 1, 'c', 'unsuspend')], [ev('b', 2, 'c', 'suspend')]]);
+		const suspendedLast = stateOf([ev('a', 1, 'c', 'unsuspend')], [ev('b', 2, 'c', 'suspend')]);
 		expect(suspendedLast.get('c')?.suspended).toBe(true);
-		const unsuspendedLast = replay([[ev('a', 3, 'c', 'unsuspend')], [ev('b', 2, 'c', 'suspend')]]);
+		const unsuspendedLast = stateOf([ev('a', 3, 'c', 'unsuspend')], [ev('b', 2, 'c', 'suspend')]);
 		expect(unsuspendedLast.get('c')?.suspended).toBe(false);
 	});
 
 	it('keeps the reverse side of a card separate', () => {
-		const state = replay([[rev('a', 1, 'abc', 3), rev('a', 2, 'abc:rev', 1)]]);
+		const state = stateOf([rev('a', 1, 'abc', 3), rev('a', 2, 'abc:rev', 1)]);
 		expect(state.get('abc')?.reviews[0]?.rating).toBe(3);
 		expect(state.get('abc:rev')?.reviews[0]?.rating).toBe(1);
 	});
 
 	it('keeps the review duration', () => {
 		const e: LogEvent = { v: 1, id: 'x', device: 'a', t: 1, card: 'c', type: 'review', rating: 2, durationMs: 1500 };
-		expect(replay([[e]]).get('c')?.reviews[0]?.durationMs).toBe(1500);
+		expect(stateOf([e]).get('c')?.reviews[0]?.durationMs).toBe(1500);
+	});
+
+	it('leaves out a review that was taken back, whatever order the logs are read in', () => {
+		const a = [rev('a', 1, 'c', 3), rev('a', 2, 'c', 1, 'wrong'), undo('a', 3, 'c', 'wrong'), rev('a', 4, 'c', 4)];
+		const b = [rev('b', 5, 'c', 2)];
+		expect(stateOf(a, b).get('c')?.reviews.map((r) => r.rating)).toEqual([3, 4, 2]);
+		expect(stateOf(b, [...a].reverse())).toEqual(stateOf(a, b));
+	});
+
+	it('makes a card new again when its only review was taken back', () => {
+		expect(stateOf([rev('a', 1, 'c', 3, 'only'), undo('a', 2, 'c', 'only')]).get('c')?.reviews ?? []).toEqual([]);
+	});
+
+	it('takes back only what the same device did', () => {
+		const state = stateOf([rev('a', 1, 'c', 3, 'same'), undo('a', 2, 'c', 'same')], [rev('b', 1, 'c', 4, 'same')]);
+		expect(state.get('c')?.reviews.map((r) => r.device)).toEqual(['b']);
+	});
+
+	it('takes back a review that is also in the log of another device', () => {
+		const wrong = rev('a', 1, 'c', 1, 'wrong');
+		expect(stateOf([wrong, undo('a', 2, 'c', 'wrong')], [{ ...wrong }]).get('c')?.reviews ?? []).toEqual([]);
 	});
 
 	it('returns empty state for no logs', () => {
-		expect(replay([]).size).toBe(0);
+		expect(stateOf().size).toBe(0);
 	});
 });

@@ -1,6 +1,6 @@
 import { Notice } from 'obsidian';
 import type SpacedRecallPlugin from '../main';
-import { openReview } from '../ui/reviewView';
+import { openDashboard, openReview } from '../ui/openView';
 import { cardCountLines } from './cardCount';
 
 /** Registers the plugin's commands. IDs are stable API: never rename them. */
@@ -9,6 +9,12 @@ export function registerCommands(plugin: SpacedRecallPlugin): void {
 		id: 'review-cards',
 		name: 'Review cards',
 		callback: () => void openReview(plugin),
+	});
+
+	plugin.addCommand({
+		id: 'open-dashboard',
+		name: 'Open dashboard',
+		callback: () => void openDashboard(plugin),
 	});
 
 	plugin.addCommand({

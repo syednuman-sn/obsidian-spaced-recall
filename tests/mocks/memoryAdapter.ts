@@ -39,4 +39,23 @@ export class MemoryAdapter implements StorageAdapter {
 		const file = this.files.get(path);
 		return Promise.resolve(file ? { size: new TextEncoder().encode(file.data).length, mtime: file.mtime } : null);
 	}
+
+	/** Paths of the files that Obsidian would list, which leaves out hidden folders. */
+	vaultFiles(): string[] {
+		return [...this.files.keys()].filter((path) => !path.startsWith('.'));
+	}
+	/** Moves or renames a folder, as the user can in the file explorer. */
+	moveFolder(from: string, to: string): void {
+		for (const [path, file] of [...this.files]) {
+			if (!path.startsWith(`${from}/`)) continue;
+			this.files.delete(path);
+			this.files.set(to + path.slice(from.length), file);
+		}
+		this.folders.delete(from);
+		this.folders.add(to);
+	}
+	deleteFolder(folder: string): void {
+		for (const path of [...this.files.keys()]) if (path.startsWith(`${folder}/`)) this.files.delete(path);
+		this.folders.delete(folder);
+	}
 }

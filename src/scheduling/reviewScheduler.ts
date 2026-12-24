@@ -6,6 +6,7 @@ import { CardSchedule, CardScheduler, createCardScheduler, fuzzSeed, GradeOutcom
 import { DAY_MS, localDay } from './days';
 import { pickDay } from './fuzz';
 import { gradingOptions } from './grading';
+import { DEFAULT_WEIGHTS } from './weights';
 
 /** One button in the review pane, and what pressing it does. */
 export interface GradeChoice {
@@ -36,9 +37,11 @@ export interface VaultCards {
 }
 
 /** A configuration for every target retention in use. The general one is first. */
-function configsFrom({ weights, fuzzDueDates, desiredRetention, decks }: SpacedRecallSettings): SchedulerConfig[] {
+function configsFrom(settings: SpacedRecallSettings): SchedulerConfig[] {
+	const { fuzzDueDates: fuzz, desiredRetention: general, decks } = settings;
+	const weights = settings.weights.length > 0 ? settings.weights : DEFAULT_WEIGHTS;
 	const own = Object.values(decks).flatMap((deck) => deck.desiredRetention ?? []);
-	return [...new Set([desiredRetention, ...own])].map((retention) => ({ weights, desiredRetention: retention, fuzz: fuzzDueDates }));
+	return [...new Set([general, ...own])].map((desiredRetention) => ({ weights, desiredRetention, fuzz }));
 }
 
 /**
@@ -51,7 +54,7 @@ export class ReviewScheduler {
 	private engines = new Map<number, CardScheduler>();
 	private configKey = '';
 	private memo = new Map<string, { version: string; schedule: CardSchedule }>();
-	private grading: Promise<unknown> = Promise.resolve();
+	private busy: Promise<unknown> = Promise.resolve();
 
 	constructor(
 		private readonly store: ReviewStore,
@@ -85,9 +88,8 @@ export class ReviewScheduler {
 
 	/** Where a card stands. A card with no history is new. */
 	get(key: string): CardSchedule {
-		const history = this.store.get(key);
-		const reviews = history?.reviews ?? [];
-		const version = `${this.cards.retention(key)}:${versionOf(history)}`;
+		const reviews = this.store.get(key)?.reviews ?? [];
+		const version = `${this.cards.retention(key)}:${versionOf(reviews)}`;
 		const known = this.memo.get(key);
 		if (known?.version === version) return known.schedule;
 		const schedule = this.engineFor(key).replay(key, reviews);
@@ -104,16 +106,27 @@ export class ReviewScheduler {
 		});
 	}
 
-	/** Records a review and returns the card's new schedule. Quick repeated calls run one at a time. */
-	grade(key: string, rating: ReviewRating, durationMs?: number): Promise<CardSchedule> {
-		const run = this.grading.then(async () => {
+	/** Records a review and returns the ID of its log entry, which `undo` takes. */
+	grade(key: string, rating: ReviewRating, durationMs?: number): Promise<string> {
+		return this.inTurn(async () => {
 			const t = this.reviewTime(key);
 			const due = this.choices(key, t).find((c) => c.rating === rating)?.dueAt;
-			await this.store.record({ type: 'review', card: key, rating, durationMs, due }, t);
-			return this.get(key);
+			return (await this.store.record({ type: 'review', card: key, rating, durationMs, due }, t)).id;
 		});
-		this.grading = run.catch(() => undefined);
-		return run;
+	}
+
+	/** Takes back a review that was given on this device. */
+	undo(key: string, id: string): Promise<void> {
+		return this.inTurn(async () => {
+			await this.store.record({ type: 'undo', card: key, undoes: id });
+		});
+	}
+
+	/** Takes a card out of all reviews, or brings it back. It keeps its history. */
+	setSuspended(key: string, suspended: boolean): Promise<void> {
+		return this.inTurn(async () => {
+			await this.store.record({ type: suspended ? 'suspend' : 'unsuspend', card: key }, this.reviewTime(key));
+		});
 	}
 
 	/** How many cards are due on each local day, by `localDay` number, leaving out `except`. */
@@ -141,6 +154,13 @@ export class ReviewScheduler {
 			else summary.later++;
 		}
 		return summary;
+	}
+
+	/** Runs one task after the other, as a grade depends on the ones before it. */
+	private inTurn<T>(task: () => Promise<T>): Promise<T> {
+		const run = this.busy.then(task);
+		this.busy = run.catch(() => undefined);
+		return run;
 	}
 
 	/** The engine for a card's target retention. Until `configure` has added a new one, the general one stands in. */
@@ -172,10 +192,9 @@ export class ReviewScheduler {
 	}
 }
 
-/** Changes whenever a card's reviews do. Logs only grow, so length, last review and reset are enough. */
-function versionOf(history: CardHistory | undefined): string {
-	if (!history) return '';
-	return `${history.resetAt ?? ''}:${history.reviews.length}:${history.reviews[history.reviews.length - 1]?.t ?? ''}`;
+/** Changes whenever a card's reviews do, also if one is taken back and another comes in at the same time. */
+function versionOf(reviews: ReviewEntry[]): string {
+	return `${reviews.length}:${reviews.reduce((sum, { t, rating }) => sum + t * rating, 0)}`;
 }
 
 /** Learning steps are timed to the minute. Longer intervals are due from the start of their day. */

@@ -2,16 +2,16 @@
 
 Spaced repetition for [Obsidian](https://obsidian.md), scheduled with [FSRS](https://github.com/open-spaced-repetition/ts-fsrs).
 
-> **Status: early development.** You can write cards, sort them into decks and review them, but there are no statistics yet. Follow the roadmap below.
+> **Status: early development.** You can write cards, sort them into decks, review them and see how you are doing, but there is no release yet. Follow the roadmap below.
 
-## Features (planned)
+## Features
 
 - Flashcards written inline in your notes (`;;` basic, `;;;` reversed), as callouts (`[!question]` / `[!answer]`), or whole notes as cards.
-- FSRS scheduling with personal weights.
-- Review state stored in sync-safe, per-device log files, keyed by block IDs, so your notes stay clean.
+- FSRS scheduling, with your own weights if you have them.
+- Review history stored in sync-safe, per-device log files, keyed by block IDs, so your notes stay clean.
 - Decks built from tags and folders, which you can turn on and off.
-- A keyboard-driven review pane that can jump straight to the card's block in its note.
-- Statistics, leech detection, and migration from the existing Spaced Repetition plugin.
+- A keyboard-driven review pane that can jump straight to the card's block in its note, and undo a wrong grade.
+- A dashboard with what is due, how your reviews are going, and the cards you keep forgetting.
 
 ## Writing cards
 
@@ -88,10 +88,32 @@ When no more cards are due in the deck or the kind of cards you picked, the pane
 | `1` to `4` | Again, Hard, Good, Easy (`1` and `2` are Again and Good with two answer buttons) |
 | `C` | Show or hide where the card comes from: its note, headings and the text around it |
 | `E` | Open the note with the cursor on the card |
+| `U` or `Ctrl+Z` (`Cmd+Z` on a Mac) | Take back the last grade |
 | `D` | Choose a deck |
 | `F` | Choose which of its cards to review |
 
 A card with no answer yet still comes up. Press `E` to write the answer in the note, then go back to the review tab and grade yourself.
+
+Taking back a grade shows the card again, so that you can pick the right one. Repeat it to go further back, up to where you opened the review tab or chose the deck.
+
+## Dashboard
+
+Select the gauge icon in the ribbon, or run **Open dashboard**. It shows:
+
+- What there is to review now, overall and in each deck, and how much comes due in the next 7 days. Select a deck to review it.
+- **Your reviews**: how many you did, how long they took and how many new cards you started. **Remembered** is the share of cards from an earlier day that you still knew. It should be close to your target retention.
+- **Your cards**: how many are new, being learned, in review or learned. Learned cards come back after three weeks or more.
+- The cards you keep forgetting, and those you have suspended.
+
+### Cards you keep forgetting
+
+Some cards take many reviews and still do not stick, often because of how they are written. Once you have forgotten a card 8 times, it is marked **Often forgotten** when it comes up, and the dashboard lists it. Try to rewrite it or split it up. The mark goes away once the card comes back after three weeks or more.
+
+You can change the number, or turn this off, with **Settings → Spaced Recall → Scheduling → Often forgotten cards**.
+
+### Suspending a card
+
+A suspended card no longer comes up, but keeps its history. Choose **Suspend this card** in the menu of the review tab. For a card you keep forgetting, there is also a button in the dashboard. The dashboard lists all suspended cards, so that you can bring them back.
 
 ## Scheduling
 
@@ -100,16 +122,20 @@ Due dates come from [FSRS](https://github.com/open-spaced-repetition/ts-fsrs), s
 - **Target retention**: the chance that you still remember a card when it comes due. 90% by default, and a deck can have its own.
 - **Answer buttons**: Again, Hard, Good and Easy, or just Again and Good.
 - **Vary due dates** and **Even out daily reviews**: intervals of about three days or more can move a little, towards the day with the fewest cards due.
-- **Weights**: the FSRS-7 defaults, or paste your own. 34 weights use FSRS-7. 21, 19 or 17 weights, from FSRS-6, 5 or 4.5, use FSRS-6.
+
+The default FSRS-7 weights suit most people. If Anki or another optimizer has worked out your own, paste them under **Settings → Spaced Recall → Advanced**. 34 weights use FSRS-7. 21, 19 or 17 weights, from FSRS-6, 5 or 4.5, use FSRS-6.
 
 A card's schedule is never saved. It is worked out from the review history, so changing the target retention or weights moves the due dates of cards you have already reviewed.
 
 ### Where review history lives
 
-History is kept in the plugin folder, never in your notes:
+Your reviews are kept in a normal folder of your vault, `Spaced Recall history`, and never in your notes. They stay if you remove the plugin.
 
-- `reviews/<device-id>.jsonl`: one file per device. A device only ever appends to its own file, so Git, iCloud and Obsidian Sync never see two devices change the same file. Card state is the replay of all devices' files, merged by time.
-- `cache/<device-id>.json`: a per-device snapshot for a fast start. It is safe to delete and is rebuilt from the logs.
+- The folder has one file per device, `spaced-recall-<device-id>.jsonl`. A device only ever adds to its own file, so Git, iCloud and Obsidian Sync never see two devices change the same one. What you see in the plugin is worked out from the files of all devices, merged by time.
+- You can rename the folder or move it to any other place in the vault, but keep the names of the files, since the plugin finds them by name.
+- The folder looks empty in Obsidian, which does not list this kind of file.
+- With Obsidian Sync, turn on **Sync all other types** on each device.
+- With Git, commit the folder along with your notes. You can ignore `.obsidian/plugins/spaced-recall/cache/`, which only makes the plugin start faster and is rebuilt when needed.
 
 ## Roadmap
 
@@ -120,7 +146,7 @@ History is kept in the plugin folder, never in your notes:
 | 2 | FSRS scheduling |
 | 3 | Review pane |
 | 4 | Decks |
-| 5 | Dashboard, statistics, leeches, migration |
+| 5 | Dashboard, statistics, undo, often forgotten cards |
 | 6 | Documentation, beta via BRAT, community plugin submission |
 
 ## Installation

@@ -4,6 +4,7 @@ import { CardIndex } from '../cards/cardIndex';
 import { indexNote, NOTE_ID_KEY, NoteInfo, NoteTag, parserOptions } from '../cards/noteCards';
 import type { IndexedCard } from '../cards/types';
 import { SpacedRecallSettings } from '../settings';
+import { Listeners } from '../utils/listeners';
 
 function isMarkdown(file: TAbstractFile | null): file is TFile {
 	return file instanceof TFile && file.extension === 'md';
@@ -32,7 +33,7 @@ export class VaultIndexer extends Component {
 	/** Touched notes with cards that still need an ID. */
 	private pending = new Set<string>();
 	private ready = false;
-	private listeners = new Set<() => void>();
+	private readonly listeners = new Listeners();
 	private markIndexed: () => void = () => {};
 	/** Resolves once every note has been indexed for the first time. */
 	readonly whenIndexed = new Promise<void>((resolve) => (this.markIndexed = resolve));
@@ -53,7 +54,7 @@ export class VaultIndexer extends Component {
 			metadataCache.on('changed', (file, data, cache) => {
 				if (!this.ready || !isMarkdown(file)) return;
 				this.indexText(file, data, cache);
-				this.notify();
+				this.listeners.notify();
 			}),
 		);
 		this.registerEvent(
@@ -61,7 +62,7 @@ export class VaultIndexer extends Component {
 				if (!this.ready) return;
 				this.index.renameNote(oldPath, file.path);
 				this.retarget(oldPath, file.path);
-				this.notify();
+				this.listeners.notify();
 				if (isMarkdown(file)) void this.reindexMoved(file);
 			}),
 		);
@@ -70,7 +71,7 @@ export class VaultIndexer extends Component {
 				this.index.removeNote(file.path);
 				this.pending.delete(file.path);
 				this.touched.delete(file.path);
-				this.notify();
+				this.listeners.notify();
 			}),
 		);
 		this.registerEvent(
@@ -95,22 +96,17 @@ export class VaultIndexer extends Component {
 		const active = this.app.workspace.getActiveFile();
 		if (active) this.touched.add(active.path);
 		this.markIndexed();
-		this.notify();
+		this.listeners.notify();
 	}
 
 	/** Calls `listener` after each change to the index. Returns a function that stops it. */
 	onUpdate(listener: () => void): () => void {
-		this.listeners.add(listener);
-		return () => this.listeners.delete(listener);
+		return this.listeners.add(listener);
 	}
 
 	/** Writes the IDs that are waiting for the user to leave a note, for when they start a review instead. */
 	async writePendingIds(): Promise<void> {
 		await this.flushPending(true);
-	}
-
-	private notify(): void {
-		for (const listener of this.listeners) listener();
 	}
 
 	/** Writes missing IDs into one note, and puts right those that are copies or misplaced. Returns how many are new. */
@@ -166,7 +162,7 @@ export class VaultIndexer extends Component {
 			// It may have been deleted while it was read.
 			if (this.app.vault.getAbstractFileByPath(file.path) !== file) return;
 			this.indexText(file, text, this.app.metadataCache.getFileCache(file));
-			this.notify();
+			this.listeners.notify();
 		} catch (error) {
 			console.error(`Spaced Recall: could not read ${file.path}`, error);
 		}

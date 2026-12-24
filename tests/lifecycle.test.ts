@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import SpacedRecallPlugin from '../src/main';
 import { DEFAULT_SETTINGS } from '../src/settings';
+import { serializeEvent } from '../src/storage/events';
 import { FakeApp } from './mocks/fakeApp';
+import { Notice } from './mocks/obsidian';
 
 const manifest = { id: 'spaced-recall', dir: '.obsidian/plugins/spaced-recall' };
 const settle = async () => {
@@ -23,7 +25,7 @@ describe('plugin lifecycle', () => {
 		expect(plugin.settings).toEqual(DEFAULT_SETTINGS);
 		expect(plugin.indexer.index.stats().cards).toBe(2);
 		const ids = (plugin as unknown as { commands: { id: string }[] }).commands.map((c) => c.id);
-		expect(ids).toEqual(['review-cards', 'add-card-ids-current-note', 'add-card-ids-vault', 'show-card-stats', 'rebuild-review-history']);
+		expect(ids).toEqual(['review-cards', 'open-dashboard', 'add-card-ids-current-note', 'add-card-ids-vault', 'show-card-stats', 'rebuild-review-history']);
 	});
 
 	it('removes every listener on unload', async () => {
@@ -31,7 +33,7 @@ describe('plugin lifecycle', () => {
 		expect(app.metaEvents.count('changed')).toBe(1);
 		plugin.unload();
 		for (const events of [app.vaultEvents, app.metaEvents, app.workspaceEvents]) {
-			for (const name of ['changed', 'modify', 'rename', 'delete', 'file-open', 'active-leaf-change']) {
+			for (const name of ['changed', 'create', 'modify', 'rename', 'delete', 'file-open', 'active-leaf-change']) {
 				expect(events.count(name)).toBe(0);
 			}
 		}
@@ -42,6 +44,28 @@ describe('plugin lifecycle', () => {
 		const first = (await loaded(app)).plugin.reviews.deviceId;
 		const second = (await loaded(app)).plugin.reviews.deviceId;
 		expect(second).toBe(first);
+	});
+
+	it('takes in the log of another device as soon as it is synced', async () => {
+		const { app, plugin } = await loaded();
+		const review = { v: 1, id: 'a', device: 'laptop', t: 1, card: 'one', type: 'review', rating: 3 } as const;
+		await app.syncIn('Spaced Recall history/spaced-recall-laptop.jsonl', `${serializeEvent(review)}\n`);
+		await settle();
+		expect(plugin.reviews.get('one')?.reviews).toHaveLength(1);
+	});
+
+	it('warns when the user deletes the folder with the review history', async () => {
+		const app = new FakeApp();
+		app.addNote('a.md', 'q;;a ^one');
+		const { plugin } = await loaded(app);
+		await plugin.scheduler.grade('one', 3);
+		await settle();
+		expect(Notice.shown).toEqual([]);
+		app.removeFolder('Spaced Recall history');
+		await settle();
+		expect(Notice.shown).toHaveLength(1);
+		expect(Notice.shown[0]).toContain('1 entry');
+		expect(plugin.scheduler.summary()).toMatchObject({ new: 1 });
 	});
 
 	it('round-trips saved settings', async () => {

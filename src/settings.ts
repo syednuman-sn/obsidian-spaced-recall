@@ -1,6 +1,6 @@
 import type { DeckSettings, DeckSettingsMap } from './decks/deckRules';
 import { GradingButtons } from './scheduling/grading';
-import { DEFAULT_WEIGHTS, isUsableWeights } from './scheduling/weights';
+import { areDefaultWeights, isUsableWeights } from './scheduling/weights';
 
 /** The range of target retention the settings offer. Outside it FSRS gives impractical intervals. */
 export const RETENTION_LIMITS = { min: 0.7, max: 0.97 };
@@ -28,7 +28,7 @@ export interface SpacedRecallSettings {
 	decks: DeckSettingsMap;
 	/** Write missing block IDs into notes automatically, once a note is no longer being edited. */
 	autoWriteIds: boolean;
-	/** FSRS weights: 34 for FSRS-7, or 21, 19 or 17 for older versions. */
+	/** The user's own FSRS weights: 34 for FSRS-7, or 21, 19 or 17 for older versions. Empty for the defaults. */
 	weights: number[];
 	/** The chance of recall at which a card comes due. */
 	desiredRetention: number;
@@ -38,6 +38,8 @@ export interface SpacedRecallSettings {
 	fuzzDueDates: boolean;
 	/** Within that range, prefer the day with the fewest cards due. */
 	balanceLoad: boolean;
+	/** Point out cards that were forgotten this many times, or none if 0. */
+	leechThreshold: number;
 }
 
 export const DEFAULT_SETTINGS: SpacedRecallSettings = {
@@ -50,11 +52,12 @@ export const DEFAULT_SETTINGS: SpacedRecallSettings = {
 	temporaryTag: 'sec',
 	decks: {},
 	autoWriteIds: true,
-	weights: DEFAULT_WEIGHTS,
+	weights: [],
 	desiredRetention: 0.9,
 	gradingButtons: 4,
 	fuzzDueDates: true,
 	balanceLoad: true,
+	leechThreshold: 8,
 };
 
 function isStringArray(value: unknown): value is string[] {
@@ -65,7 +68,7 @@ function isRetention(value: unknown): value is number {
 	return typeof value === 'number' && value >= RETENTION_LIMITS.min && value <= RETENTION_LIMITS.max;
 }
 
-function isDailyLimit(value: unknown): value is number {
+function isCount(value: unknown): value is number {
 	return Number.isInteger(value) && (value as number) >= 0;
 }
 
@@ -80,8 +83,8 @@ function readDecks(saved: unknown): DeckSettingsMap {
 		if (typeof active === 'boolean') deck.active = active;
 		if (typeof includeTemporary === 'boolean') deck.includeTemporary = includeTemporary;
 		if (isRetention(desiredRetention)) deck.desiredRetention = desiredRetention;
-		if (isDailyLimit(newPerDay)) deck.newPerDay = newPerDay;
-		if (isDailyLimit(reviewsPerDay)) deck.reviewsPerDay = reviewsPerDay;
+		if (isCount(newPerDay)) deck.newPerDay = newPerDay;
+		if (isCount(reviewsPerDay)) deck.reviewsPerDay = reviewsPerDay;
 		if (typeof shuffleNew === 'boolean') deck.shuffleNew = shuffleNew;
 		if (Object.keys(deck).length > 0) decks[key] = deck;
 	}
@@ -111,10 +114,12 @@ export function mergeSettings(saved: unknown): SpacedRecallSettings {
 	if (typeof s.temporaryTag === 'string') settings.temporaryTag = s.temporaryTag;
 	settings.decks = readDecks(s.decks);
 	if (typeof s.autoWriteIds === 'boolean') settings.autoWriteIds = s.autoWriteIds;
-	if (isUsableWeights(s.weights)) settings.weights = [...s.weights];
+	// Older versions saved the defaults in full.
+	if (isUsableWeights(s.weights) && !areDefaultWeights(s.weights)) settings.weights = [...s.weights];
 	if (isRetention(s.desiredRetention)) settings.desiredRetention = s.desiredRetention;
 	if (s.gradingButtons === 2 || s.gradingButtons === 4) settings.gradingButtons = s.gradingButtons;
 	if (typeof s.fuzzDueDates === 'boolean') settings.fuzzDueDates = s.fuzzDueDates;
 	if (typeof s.balanceLoad === 'boolean') settings.balanceLoad = s.balanceLoad;
+	if (isCount(s.leechThreshold)) settings.leechThreshold = s.leechThreshold;
 	return settings;
 }

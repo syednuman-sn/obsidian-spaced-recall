@@ -1,5 +1,8 @@
+import { folderOf } from '../cards/decks';
+import { Listeners } from '../utils/listeners';
 import { LOG_FORMAT_VERSION, LogEvent, NewLogEvent, parseLog, serializeEvent } from './events';
-import { applyEvent, CardHistory, compareEvents, EventOrder, replay, ReviewState } from './replay';
+import { logDevice, ownLog } from './logFiles';
+import { applyEvent, CardHistory, compareEvents, eventKey, EventOrder, mergeLogs, replay, ReviewState } from './replay';
 
 /** The part of Obsidian's DataAdapter the store uses, so tests can supply a fake. */
 export interface StorageAdapter {
@@ -20,55 +23,56 @@ interface CacheFile {
 	device: string;
 	fingerprint: Fingerprint;
 	last: EventOrder | null;
+	events: number;
 	cards: [string, CardHistory][];
 }
 
-/** 2 added the logged due date to each review. */
-const CACHE_VERSION = 2;
+/** 2 added the logged due date to each review, 3 the number of events. */
+const CACHE_VERSION = 3;
 
 function sameFingerprint(a: Fingerprint, b: Fingerprint): boolean {
 	const keys = Object.keys(a);
 	return keys.length === Object.keys(b).length && keys.every((k) => a[k] === b[k]);
 }
 
-function baseName(path: string): string {
-	const name = path.slice(path.lastIndexOf('/') + 1);
-	return name.replace(/\.jsonl$/, '');
-}
-
 /**
- * Review history for every card, from the per-device logs in the plugin
- * folder:
+ * Review history for every card, from one log per device in the vault. A
+ * device appends only to its own log and never writes another's, so sync tools
+ * never see two devices edit the same file.
  *
- * - `reviews/<device-id>.jsonl`: one per device. A device appends only to its
- *   own file and never writes another's, so sync tools never see two devices
- *   edit the same file.
- * - `cache/<device-id>.json`: this device's replayed state, used to start
- *   fast when no log changed. It can be deleted at any time and is rebuilt.
+ * The plugin folder holds a cache of this device's replayed state, used to
+ * start fast when no log changed. It can be deleted at any time and is
+ * rebuilt.
  */
 export class ReviewStore {
 	private state: ReviewState = new Map();
 	private fingerprint: Fingerprint = {};
 	private last: EventOrder | null = null;
+	/** How many events the logs hold. */
+	private events = 0;
 	private seq = 0;
-	private checkedOwnLog = false;
+	/** True once this device's log is sure to end with a newline. */
+	private isWhole = false;
+	private busy: Promise<unknown> = Promise.resolve();
+	private readonly listeners = new Listeners();
 	/** Lines that could not be read in the last full replay. */
 	skippedLines = 0;
+	/** How many events that replay lacked. Logs only grow, so if there are any, a log was deleted or cut short. */
+	missing = 0;
 
 	constructor(
 		private readonly adapter: StorageAdapter,
+		/** The paths of all files in the vault. */
+		private readonly vaultFiles: () => string[],
 		private readonly pluginDir: string,
 		readonly deviceId: string,
 		private readonly clock: () => number = () => Date.now(),
 		private readonly random: () => number = Math.random,
 	) {}
 
-	get reviewsDir(): string {
-		return `${this.pluginDir}/reviews`;
-	}
-
-	get logPath(): string {
-		return `${this.reviewsDir}/${this.deviceId}.jsonl`;
+	/** The folder that this device's log is in, or will be once there is something to log. */
+	get folder(): string {
+		return folderOf(this.logPath);
 	}
 
 	get cachePath(): string {
@@ -80,80 +84,77 @@ export class ReviewStore {
 		return this.state.get(key);
 	}
 
-	/** All card sides that have any history. */
-	keys(): string[] {
-		return [...this.state.keys()];
+	/** Histories of all card sides that have any, also of cards deleted since. */
+	histories(): CardHistory[] {
+		return [...this.state.values()];
+	}
+
+	/** Calls `listener` after each change to the history. Returns a function that stops it. */
+	onUpdate(listener: () => void): () => void {
+		return this.listeners.add(listener);
 	}
 
 	/** Loads state from the cache when no log changed since it was written, or else replays the logs. */
-	async load(): Promise<'cache' | 'replay'> {
-		const fingerprint = await this.readFingerprint();
-		const cache = await this.readCache();
-		if (cache && sameFingerprint(cache.fingerprint, fingerprint)) {
-			this.state = new Map(cache.cards);
-			this.fingerprint = fingerprint;
-			this.last = cache.last;
-			return 'cache';
-		}
-		await this.rebuild(fingerprint);
-		return 'replay';
+	load(): Promise<'cache' | 'replay'> {
+		return this.inTurn(async () => {
+			const fingerprint = await this.readFingerprint();
+			const cache = await this.readCache();
+			this.events = cache?.events ?? 0;
+			if (cache && sameFingerprint(cache.fingerprint, fingerprint)) {
+				this.state = new Map(cache.cards);
+				this.fingerprint = fingerprint;
+				this.last = cache.last;
+				return 'cache';
+			}
+			await this.replayLogs(fingerprint);
+			return 'replay';
+		});
 	}
 
 	/** Checks whether any log changed (for example, another device's synced in) and replays if so. */
-	async refresh(): Promise<boolean> {
-		const fingerprint = await this.readFingerprint();
-		if (sameFingerprint(fingerprint, this.fingerprint)) return false;
-		await this.rebuild(fingerprint);
-		return true;
+	refresh(): Promise<boolean> {
+		return this.inTurn(async () => {
+			const fingerprint = await this.readFingerprint();
+			if (sameFingerprint(fingerprint, this.fingerprint)) return false;
+			await this.replayLogs(fingerprint);
+			this.listeners.notify();
+			return true;
+		});
 	}
 
 	/** Replays every device's log from scratch and rewrites the cache. */
-	async rebuild(fingerprint?: Fingerprint): Promise<void> {
-		const fp = fingerprint ?? (await this.readFingerprint());
-		const logs: LogEvent[][] = [];
-		let skipped = 0;
-		for (const path of Object.keys(fp)) {
-			const parsed = parseLog(await this.adapter.read(path), baseName(path));
-			logs.push(parsed.events);
-			skipped += parsed.skipped;
-		}
-		this.state = replay(logs);
-		this.skippedLines = skipped;
-		this.fingerprint = fp;
-		this.last = null;
-		for (const log of logs) {
-			for (const e of log) {
-				if (!this.last || compareEvents(e, this.last) > 0) this.last = { t: e.t, device: e.device, id: e.id };
-			}
-		}
-		await this.saveCache();
+	rebuild(): Promise<void> {
+		return this.inTurn(async () => {
+			await this.replayLogs(await this.readFingerprint());
+			this.listeners.notify();
+		});
 	}
 
 	/** Appends an event to this device's log and applies it. */
-	async record(input: NewLogEvent, t = this.clock()): Promise<LogEvent> {
-		const meta = {
-			v: LOG_FORMAT_VERSION,
-			id: `${t.toString(36)}-${(this.seq++).toString(36)}${Math.floor(this.random() * 36 ** 4).toString(36)}`,
-			device: this.deviceId,
-			t,
-		};
-		const event: LogEvent = input.type === 'review' ? { ...meta, ...input } : { ...meta, ...input, type: input.type };
-
-		await this.ensureFolder(this.reviewsDir);
-		const prefix = await this.ownLogNeedsNewline();
-		await this.adapter.append(this.logPath, `${prefix}${serializeEvent(event)}\n`);
-
-		const stat = await this.adapter.stat(this.logPath);
-		if (!this.last || compareEvents(event, this.last) >= 0) {
-			applyEvent(this.state, event);
-			this.last = { t: event.t, device: event.device, id: event.id };
-			if (stat) this.fingerprint[this.logPath] = `${stat.size}:${stat.mtime}`;
-		} else {
-			// This device's clock is behind an event already applied: replay so
-			// the order stays the same on every device.
-			await this.rebuild();
-		}
-		return event;
+	record(input: NewLogEvent, t = this.clock()): Promise<LogEvent> {
+		return this.inTurn(async () => {
+			const meta = {
+				v: LOG_FORMAT_VERSION,
+				id: `${t.toString(36)}-${(this.seq++).toString(36)}${Math.floor(this.random() * 36 ** 4).toString(36)}`,
+				device: this.deviceId,
+				t,
+			};
+			const event: LogEvent = { ...meta, ...input };
+			const written = await this.append([event]);
+			if (event.type !== 'undo' && (!this.last || compareEvents(event, this.last) >= 0)) {
+				applyEvent(this.state, event);
+				this.last = { t: event.t, device: event.device, id: event.id };
+				this.events++;
+				Object.assign(this.fingerprint, written);
+			} else {
+				// An undo changes the past. So does an event from a clock that is
+				// behind one already applied, as the order must be the same on
+				// every device.
+				await this.replayLogs(await this.readFingerprint());
+			}
+			this.listeners.notify();
+			return event;
+		});
 	}
 
 	/** Writes the cache. Safe to skip: a missing or stale cache only means a slower start. */
@@ -163,21 +164,88 @@ export class ReviewStore {
 			device: this.deviceId,
 			fingerprint: this.fingerprint,
 			last: this.last,
+			events: this.events,
 			cards: [...this.state.entries()],
 		};
 		await this.ensureFolder(`${this.pluginDir}/cache`);
 		await this.adapter.write(this.cachePath, JSON.stringify(cache));
 	}
 
+	/** Runs one task after the other. A replay must not read a log while a review is being added to it. */
+	private inTurn<T>(task: () => Promise<T>): Promise<T> {
+		const run = this.busy.then(task);
+		this.busy = run.catch(() => undefined);
+		return run;
+	}
+
+	private async replayLogs(fingerprint: Fingerprint): Promise<void> {
+		const logs: LogEvent[][] = [];
+		const oldLogs: LogEvent[][] = [];
+		let skipped = 0;
+		for (const path of Object.keys(fingerprint)) {
+			const device = logDevice(path);
+			const parsed = parseLog(await this.adapter.read(path), device ?? '');
+			(device === null ? oldLogs : logs).push(parsed.events);
+			skipped += parsed.skipped;
+		}
+		const events = mergeLogs([...logs, ...oldLogs]);
+		const last = events[events.length - 1];
+		this.state = replay(events);
+		this.last = last ? { t: last.t, device: last.device, id: last.id } : null;
+		this.missing = Math.max(0, this.events - events.length);
+		this.events = events.length;
+		this.skippedLines = skipped;
+
+		const known = new Set(logs.flat().map(eventKey));
+		const toCopy = events.filter((event) => !known.has(eventKey(event)));
+		// If this fails, the fingerprint stays as it was, so the next refresh tries again.
+		this.fingerprint = toCopy.length > 0 ? { ...fingerprint, ...(await this.append(toCopy)) } : fingerprint;
+		await this.saveCache();
+	}
+
+	/** This device's log. The user may have moved it since it was last used. */
+	private get logPath(): string {
+		return ownLog(this.findLogs(), this.deviceId, (path) => parseInt(this.fingerprint[path] ?? '0', 10));
+	}
+
+	private findLogs(): string[] {
+		return this.vaultFiles().filter((path) => logDevice(path) !== null).sort();
+	}
+
+	/**
+	 * Logs in the plugin folder, where older versions kept them. Obsidian
+	 * deletes that folder with the plugin, so what is only in there gets
+	 * copied. The old logs stay, for a device that still has such a version.
+	 */
+	private async findOldLogs(): Promise<string[]> {
+		const folder = `${this.pluginDir}/reviews`;
+		if (!(await this.adapter.exists(folder))) return [];
+		return (await this.adapter.list(folder)).files.filter((path) => path.endsWith('.jsonl')).sort();
+	}
+
 	private async readFingerprint(): Promise<Fingerprint> {
+		return this.fingerprintOf([...this.findLogs(), ...(await this.findOldLogs())]);
+	}
+
+	private async fingerprintOf(paths: string[]): Promise<Fingerprint> {
 		const fp: Fingerprint = {};
-		if (!(await this.adapter.exists(this.reviewsDir))) return fp;
-		const listed = await this.adapter.list(this.reviewsDir);
-		for (const path of listed.files.filter((f) => f.endsWith('.jsonl')).sort()) {
+		for (const path of paths) {
 			const stat = await this.adapter.stat(path);
 			if (stat) fp[path] = `${stat.size}:${stat.mtime}`;
 		}
 		return fp;
+	}
+
+	/** Adds events to this device's log. Returns its new fingerprint. */
+	private async append(events: LogEvent[]): Promise<Fingerprint> {
+		const path = this.logPath;
+		await this.ensureFolder(folderOf(path));
+		const lines = events.map((event) => `${serializeEvent(event)}\n`).join('');
+		const start = this.isWhole || (await this.endsWithNewline(path)) ? '' : '\n';
+		this.isWhole = false;
+		await this.adapter.append(path, start + lines);
+		this.isWhole = true;
+		return this.fingerprintOf([path]);
 	}
 
 	private async readCache(): Promise<CacheFile | null> {
@@ -193,16 +261,14 @@ export class ReviewStore {
 		}
 	}
 
-	/** True once per session if a crash left this device's log without a final newline. */
-	private async ownLogNeedsNewline(): Promise<string> {
-		if (this.checkedOwnLog) return '';
-		this.checkedOwnLog = true;
-		if (!(await this.adapter.exists(this.logPath))) return '';
-		const text = await this.adapter.read(this.logPath);
-		return text.length > 0 && !text.endsWith('\n') ? '\n' : '';
+	/** False if a crash or a full disk left half a line at the end of a log. */
+	private async endsWithNewline(path: string): Promise<boolean> {
+		if (!(await this.adapter.exists(path))) return true;
+		const text = await this.adapter.read(path);
+		return text === '' || text.endsWith('\n');
 	}
 
 	private async ensureFolder(path: string): Promise<void> {
-		if (!(await this.adapter.exists(path))) await this.adapter.mkdir(path);
+		if (path !== '' && !(await this.adapter.exists(path))) await this.adapter.mkdir(path);
 	}
 }

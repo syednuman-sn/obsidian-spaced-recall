@@ -4,13 +4,23 @@ import { intervalLabel } from '../review/intervalLabel';
 import type { ReviewSession } from '../review/session';
 import { pausedText, waitingText } from '../review/sessionText';
 import { DAY_MS } from '../scheduling/days';
+import { plural } from '../utils/plural';
+import { addKeyButton } from './keyButton';
+import { renderMissingIds } from './missingIds';
+import { openDashboard } from './openView';
 
-/** Shown when no card is left for now. `owner` cleans up its buttons, and `goOn` starts on the cards that are left. */
-export function renderDone(parent: HTMLElement, owner: Component, plugin: SpacedRecallPlugin, session: ReviewSession, goOn: () => void): void {
+interface DoneActions {
+	/** Starts on the cards that are left. */
+	goOn: () => void;
+	undo: () => void;
+}
+
+/** Shown when no card is left for now. `owner` cleans up its buttons. */
+export function renderDone(parent: HTMLElement, owner: Component, plugin: SpacedRecallPlugin, session: ReviewSession, { goOn, undo }: DoneActions): void {
 	const { reviewed } = session;
 	const el = parent.createDiv({ cls: 'spaced-recall-done' });
 	el.createEl('h3', { text: reviewed > 0 ? 'All done for now' : 'Nothing to review' });
-	if (reviewed > 0) el.createEl('p', { text: `You did ${reviewed} review${reviewed === 1 ? '' : 's'}.` });
+	if (reviewed > 0) el.createEl('p', { text: `You did ${plural(reviewed, 'review')}.` });
 
 	const next = session.nextDueAt();
 	if (next !== null) el.createEl('p', { text: `The next card you are learning comes back in ${intervalLabel((next - Date.now()) / DAY_MS)}.` });
@@ -24,18 +34,8 @@ export function renderDone(parent: HTMLElement, owner: Component, plugin: Spaced
 	}
 	if (rest.paused > 0) el.createEl('p', { text: pausedText(rest.paused, plugin.settings.temporaryTag) });
 	renderMissingIds(el, owner, plugin);
-}
 
-/** Cards need an ID before they can come up, so say so if some have none. */
-function renderMissingIds(el: HTMLElement, owner: Component, plugin: SpacedRecallPlugin): void {
-	const stats = plugin.indexer.index.stats();
-	if (stats.cards === 0) el.createEl('p', { text: 'Write a card in any note, such as "question;;answer".' });
-	const needId = stats.missingIds + stats.duplicateIds;
-	if (needId === 0) return;
-	el.createEl('p', { text: needId === 1 ? '1 card needs an ID before you can review it.' : `${needId} cards need an ID before you can review them.` });
-	const button = el.createEl('button', { text: 'Add card IDs' });
-	owner.registerDomEvent(button, 'click', () => {
-		button.disabled = true;
-		void plugin.indexer.writeIdsEverywhere();
-	});
+	const extra = el.createDiv({ cls: 'spaced-recall-buttons spaced-recall-extra' });
+	if (session.canUndo) addKeyButton(extra, owner, 'Undo last grade', 'U', undo);
+	owner.registerDomEvent(extra.createEl('button', { text: 'Open dashboard' }), 'click', () => void openDashboard(plugin));
 }

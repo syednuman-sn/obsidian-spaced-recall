@@ -1,16 +1,18 @@
 import { GradingButtons, gradingOptions } from '../scheduling/grading';
 import type { ReviewRating } from '../storage/events';
 
-export type ReviewAction = { type: 'reveal' | 'context' | 'edit' | 'deck' | 'filter' } | { type: 'grade'; rating: ReviewRating };
+export type ReviewAction = { type: 'reveal' | 'context' | 'edit' | 'undo' | 'deck' | 'filter' } | { type: 'grade'; rating: ReviewRating };
 
-type KeyPress = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'repeat'>;
+type KeyPress = Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey' | 'repeat'>;
 
 const GOOD: ReviewRating = 3;
 
 /** What a key does in the review pane, or null to leave it to Obsidian. `asking` is false once no card is left. */
 export function keyAction(press: KeyPress, state: { asking: boolean; revealed: boolean; buttons: GradingButtons }): ReviewAction | null {
-	if (press.ctrlKey || press.metaKey || press.altKey || press.repeat) return null;
+	if (press.altKey || press.repeat) return null;
 	const key = press.key.toLowerCase();
+	if (press.ctrlKey || press.metaKey) return key === 'z' && !press.shiftKey ? { type: 'undo' } : null;
+	if (key === 'u') return { type: 'undo' };
 	if (key === 'd') return { type: 'deck' };
 	if (key === 'f') return { type: 'filter' };
 	if (!state.asking) return null;

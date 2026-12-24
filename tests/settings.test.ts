@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FSRS6_DEFAULT_WEIGHTS } from 'ts-fsrs/models/fsrs-6';
+import { FSRS7_DEFAULT_WEIGHTS } from 'ts-fsrs/models/fsrs-7';
 import { DEFAULT_SETTINGS, mergeSettings } from '../src/settings';
 
 describe('mergeSettings', () => {
@@ -46,18 +47,23 @@ describe('mergeSettings field checks', () => {
 
 describe('mergeSettings scheduling checks', () => {
 	it('keeps valid scheduling settings', () => {
-		const saved = { weights: [...FSRS6_DEFAULT_WEIGHTS], desiredRetention: 0.85, gradingButtons: 2, fuzzDueDates: false, balanceLoad: false };
+		const saved = { weights: [...FSRS6_DEFAULT_WEIGHTS], desiredRetention: 0.85, gradingButtons: 2, fuzzDueDates: false, balanceLoad: false, leechThreshold: 5 };
 		expect(mergeSettings(saved)).toMatchObject(saved);
+		expect(mergeSettings({ leechThreshold: 0 }).leechThreshold).toBe(0);
 	});
 
-	it('falls back when weights, retention or buttons are unusable', () => {
-		const s = mergeSettings({ weights: [1, 2, 3], desiredRetention: 90, gradingButtons: 3 });
+	it('falls back when they are unusable', () => {
+		const s = mergeSettings({ weights: [1, 2, 3], desiredRetention: 90, gradingButtons: 3, leechThreshold: 2.5 });
 		expect(s).toEqual(DEFAULT_SETTINGS);
 	});
 
 	it('does not share the default weights', () => {
 		mergeSettings(null).weights.push(1);
-		expect(DEFAULT_SETTINGS.weights).toHaveLength(34);
+		expect(DEFAULT_SETTINGS.weights).toEqual([]);
+	});
+
+	it('takes the default weights that older versions saved for the defaults, not for the user’s own', () => {
+		expect(mergeSettings({ weights: [...FSRS7_DEFAULT_WEIGHTS] }).weights).toEqual([]);
 	});
 });
 

@@ -3,7 +3,7 @@ import { clipFSRS7Parameters, FSRS7_DEFAULT_WEIGHTS } from 'ts-fsrs/models/fsrs-
 
 export type ModelVersion = 'FSRS-6' | 'FSRS-7';
 
-/** The published FSRS-7 weights, used until the user pastes their own. */
+/** The published FSRS-7 weights, used while the user has none of their own. */
 export const DEFAULT_WEIGHTS: number[] = [...FSRS7_DEFAULT_WEIGHTS];
 
 /** Optimizers round what they print, so a weight may sit this far past its limit. */
@@ -32,10 +32,14 @@ function problemWith(weights: number[]): string | null {
 	return bad < 0 ? null : `Weight ${bad + 1} (${weights[bad]}) is out of range.`;
 }
 
-/** Reads weights pasted from Anki or an optimizer. Empty text means the defaults. */
+export function areDefaultWeights(weights: readonly number[]): boolean {
+	return weights.length === DEFAULT_WEIGHTS.length && weights.every((w, i) => w === DEFAULT_WEIGHTS[i]);
+}
+
+/** Reads weights pasted from Anki or an optimizer. The result is empty for the defaults, as in the settings. */
 export function parseWeights(text: string): ParsedWeights {
 	const parts = text.split(/[\s,;[\]]+/).filter((p) => p !== '');
-	if (parts.length === 0) return { ok: true, weights: [...DEFAULT_WEIGHTS] };
+	if (parts.length === 0) return { ok: true, weights: [] };
 	const weights: number[] = [];
 	for (const part of parts) {
 		const value = Number(part);
@@ -43,7 +47,8 @@ export function parseWeights(text: string): ParsedWeights {
 		weights.push(value);
 	}
 	const error = problemWith(weights);
-	return error === null ? { ok: true, weights } : { ok: false, error };
+	if (error !== null) return { ok: false, error };
+	return { ok: true, weights: areDefaultWeights(weights) ? [] : weights };
 }
 
 /** Checks weights read from data.json. */

@@ -51,17 +51,32 @@
 	font-weight: var(--font-semibold);
 }
 
+.spaced-recall-leech {
+	color: var(--text-warning);
+}
+
 .spaced-recall-counts {
 	margin-inline-start: auto;
 	font-variant-numeric: tabular-nums;
 }
 
+/* As tall as the card, so that the buttons are close to a short one. The least height keeps them in place when a short answer appears. */
 .spaced-recall-body {
-	flex: 1;
-	min-height: 0;
+	flex: 0 1 auto;
+	min-height: clamp(6em, 100% - 16em, 14em);
 	overflow-y: auto;
 	overflow-wrap: anywhere;
 	user-select: text;
+}
+
+/* On a phone the buttons belong at the bottom, near the thumb. */
+.is-phone .spaced-recall-body {
+	flex: 1;
+}
+
+/* There, Obsidian's own bar can float over the end of a view. */
+.is-phone:is(.is-floating-nav, .auto-full-screen) :is(.spaced-recall-review, .spaced-recall-dashboard) {
+	padding-block-end: calc(var(--view-bottom-spacing) + var(--size-4-3));
 }
 
 .spaced-recall-question {
@@ -130,6 +145,7 @@
 }
 
 .spaced-recall-extra button {
+	padding-inline: var(--size-4-2);
 	background: none;
 	box-shadow: none;
 	color: var(--text-muted);
@@ -156,8 +172,17 @@
 	--text-normal: var(--text-error);
 }
 
+.spaced-recall-grade-2 {
+	--text-normal: var(--text-warning);
+}
+
 .spaced-recall-grade-3 {
 	--text-normal: var(--text-success);
+}
+
+/* Plain blue is hard to read on a dark button. */
+.spaced-recall-grade-4 {
+	--text-normal: color-mix(in srgb, var(--color-blue) 70%, rgb(var(--mono-rgb-100)));
 }
 
 .spaced-recall-answer button .spaced-recall-key {
@@ -170,8 +195,31 @@
 	color: var(--text-muted);
 }
 
+.spaced-recall-done .spaced-recall-buttons {
+	justify-content: center;
+	margin-block-start: var(--size-4-4);
+}
+
+.spaced-recall-done .spaced-recall-buttons button {
+	flex: none;
+}
+
 .spaced-recall-decks .setting-item-info {
 	padding-inline-start: calc(var(--spaced-recall-depth) * var(--size-4-6));
+}
+
+.spaced-recall-advanced > summary {
+	margin-block: var(--size-4-8) var(--size-4-4);
+	font-weight: var(--font-semibold);
+}
+
+.spaced-recall-status {
+	margin-block-start: var(--size-4-2);
+	color: var(--text-normal);
+}
+
+.spaced-recall-status.mod-warning {
+	color: var(--text-error);
 }
 
 input.spaced-recall-number {
@@ -182,4 +230,167 @@ input.spaced-recall-invalid,
 input.spaced-recall-invalid:focus {
 	border-color: var(--text-error);
 	box-shadow: none;
+}
+
+.spaced-recall-dashboard {
+	container-type: inline-size;
+}
+
+.spaced-recall-dashboard > * {
+	max-width: var(--file-line-width);
+	margin-inline: auto;
+}
+
+.spaced-recall-dashboard h3 {
+	margin-block: var(--size-4-12) var(--size-4-2);
+	font-size: var(--h4-size);
+}
+
+.spaced-recall-today {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-4);
+	padding-block: var(--size-4-4);
+}
+
+.spaced-recall-today > div {
+	flex: 1;
+}
+
+.spaced-recall-today h2 {
+	margin-block: 0 var(--size-4-1);
+	font-size: var(--h2-size);
+	line-height: var(--line-height-tight);
+}
+
+.spaced-recall-today p {
+	margin: 0;
+	color: var(--text-muted);
+}
+
+.spaced-recall-missing:not(:empty) {
+	margin-block-end: var(--size-4-4);
+}
+
+.spaced-recall-table {
+	--spaced-recall-cell-padding: var(--size-4-2);
+	width: 100%;
+	border-collapse: collapse;
+	font-variant-numeric: tabular-nums;
+}
+
+.spaced-recall-table :is(th, td) {
+	height: var(--size-4-10);
+	padding: 0 var(--spaced-recall-cell-padding);
+	border-block-end: 1px solid var(--background-modifier-border);
+	font-weight: var(--font-normal);
+	text-align: end;
+}
+
+.spaced-recall-table :is(th, td):first-child {
+	text-align: start;
+}
+
+.spaced-recall-table tbody {
+	white-space: nowrap;
+}
+
+.spaced-recall-table thead {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.spaced-recall-table :is(.is-zero, .is-off) {
+	color: var(--text-faint);
+}
+
+.spaced-recall-deck-rows th {
+	width: 100%;
+	overflow-wrap: anywhere;
+	white-space: normal;
+	padding-inline-start: calc(var(--spaced-recall-cell-padding) + var(--spaced-recall-depth) * var(--size-4-6));
+}
+
+.spaced-recall-deck-rows td {
+	min-width: 5em;
+}
+
+.spaced-recall-deck-rows td:last-child {
+	min-width: 0;
+}
+
+.spaced-recall-deck-rows tr:not(.is-off) {
+	cursor: var(--cursor-link);
+}
+
+.spaced-recall-deck-rows tr:not(.is-off):hover {
+	background-color: var(--background-modifier-hover);
+}
+
+.spaced-recall-stages {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--size-4-4) var(--size-4-8);
+	margin-block: var(--size-4-3);
+}
+
+.spaced-recall-stages dt {
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.spaced-recall-stages dd {
+	margin: 0;
+	font-size: var(--h3-size);
+}
+
+.spaced-recall-note {
+	margin-block: var(--size-4-2);
+	color: var(--text-muted);
+	font-size: var(--font-ui-small);
+}
+
+.spaced-recall-cards .setting-item-name {
+	display: -webkit-box;
+	overflow: hidden;
+	-webkit-box-orient: vertical;
+	-webkit-line-clamp: 2;
+}
+
+.spaced-recall-cards .setting-item-name p {
+	margin: 0;
+}
+
+.spaced-recall-suspended {
+	margin-block-start: var(--size-4-12);
+}
+
+.spaced-recall-suspended > summary {
+	margin-block-end: var(--size-4-3);
+	font-weight: var(--font-semibold);
+}
+
+@container (max-width: 480px) {
+	/* The outer padding of the table goes into the margin of the view, for a bit more room. */
+	.spaced-recall-table {
+		--spaced-recall-cell-padding: var(--size-4-1);
+		width: calc(100% + 2 * var(--spaced-recall-cell-padding));
+		max-width: none;
+		margin-inline: calc(-1 * var(--spaced-recall-cell-padding));
+		font-size: var(--font-ui-smaller);
+	}
+
+	.spaced-recall-table thead {
+		font-size: inherit;
+	}
+
+	.spaced-recall-stages {
+		column-gap: var(--size-4-5);
+	}
+
+	.spaced-recall-cards .setting-item {
+		flex-direction: column;
+		align-items: stretch;
+		gap: var(--size-4-2);
+	}
 }

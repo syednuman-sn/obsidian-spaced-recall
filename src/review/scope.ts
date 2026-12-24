@@ -2,8 +2,10 @@ import type { IndexedCard } from '../cards/types';
 import { localDay } from '../scheduling/days';
 import type { ReviewEntry } from '../storage/replay';
 
+const FILTERS = ['all', 'temporary', 'edited', 'failed'] as const;
+
 /** Ways to narrow a session down to some of the cards. */
-export type CardFilter = 'all' | 'temporary' | 'edited' | 'failed';
+export type CardFilter = (typeof FILTERS)[number];
 
 /** What a session is about. */
 export interface ReviewScope {
@@ -13,6 +15,13 @@ export interface ReviewScope {
 }
 
 export const EVERYTHING: ReviewScope = { deck: null, filter: 'all' };
+
+/** The scope in a view's state, or null if there is none. */
+export function readScope(state: unknown): ReviewScope | null {
+	const { deck, filter } = (state ?? {}) as Partial<Record<keyof ReviewScope, unknown>>;
+	const found = FILTERS.find((name) => name === filter);
+	return found && (deck === null || typeof deck === 'string') ? { deck, filter: found } : null;
+}
 
 /** How many days back a card counts as failed, today included. */
 const FAILED_DAYS = 7;

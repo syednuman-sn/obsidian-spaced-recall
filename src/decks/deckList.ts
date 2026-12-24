@@ -20,6 +20,12 @@ export function deckLabel({ name }: Pick<DeckRef, 'name'>): string {
 	return name === NO_DECK ? 'No deck' : name;
 }
 
+/** The same without the decks above it, for a list that shows those too. */
+export function shortDeckLabel(deck: Pick<DeckRef, 'name'>): string {
+	const label = deckLabel(deck);
+	return label.slice(label.lastIndexOf('/') + 1);
+}
+
 /** Puts each sub-deck after the deck it is in, and the cards without a deck at the end. */
 function compareRows(a: DeckRow, b: DeckRow): number {
 	if (a.key === NO_DECK) return 1;

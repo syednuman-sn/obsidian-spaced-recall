@@ -1,7 +1,10 @@
+import { FSRS6_DEFAULT_WEIGHTS } from 'ts-fsrs/models/fsrs-6';
+import { FSRS7_DEFAULT_WEIGHTS } from 'ts-fsrs/models/fsrs-7';
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, SpacedRecallSettings } from '../src/settings';
 import { localDay } from '../src/scheduling/days';
 import { ReviewScheduler } from '../src/scheduling/reviewScheduler';
+import type { ReviewRating } from '../src/storage/events';
 import { ReviewStore } from '../src/storage/reviewStore';
 import { MemoryAdapter } from './mocks/memoryAdapter';
 
@@ -11,7 +14,8 @@ const T0 = new Date(2026, 0, 5, 9).getTime();
 async function setup(opts: { settings?: Partial<SpacedRecallSettings>; keys?: string[]; adapter?: MemoryAdapter; device?: string } = {}) {
 	const time = { now: T0 };
 	const settings: SpacedRecallSettings = { ...DEFAULT_SETTINGS, ...opts.settings };
-	const store = new ReviewStore(opts.adapter ?? new MemoryAdapter(), 'p', opts.device ?? 'dev', () => time.now);
+	const adapter = opts.adapter ?? new MemoryAdapter();
+	const store = new ReviewStore(adapter, () => adapter.vaultFiles(), '.plugin', opts.device ?? 'phone', () => time.now);
 	await store.load();
 	const keys = opts.keys ?? ['abc'];
 	/** Keys of the cards that no deck lets through. */
@@ -25,7 +29,12 @@ async function setup(opts: { settings?: Partial<SpacedRecallSettings>; keys?: st
 	};
 	const scheduler = new ReviewScheduler(store, () => settings, cards, () => time.now);
 	await scheduler.configure();
-	return { time, settings, store, scheduler, keys, paused, retention };
+	/** Grades a card and returns where that leaves it. */
+	const grade = async (key: string, rating: ReviewRating, durationMs?: number) => {
+		await scheduler.grade(key, rating, durationMs);
+		return scheduler.get(key);
+	};
+	return { time, settings, store, scheduler, grade, keys, paused, retention };
 }
 
 describe('ReviewScheduler.options', () => {
@@ -45,10 +54,10 @@ describe('ReviewScheduler.options', () => {
 
 describe('ReviewScheduler.grade', () => {
 	it('schedules the card for exactly the date the button showed', async () => {
-		const { scheduler, time } = await setup();
+		const { scheduler, grade, time } = await setup();
 		for (let i = 0; i < 4; i++) {
 			const shown = scheduler.options('abc')[2]?.dueAt;
-			const after = await scheduler.grade('abc', 3);
+			const after = await grade('abc', 3);
 			expect(after.dueAt).toBe(shown);
 			time.now = after.dueAt ?? 0;
 		}
@@ -57,7 +66,7 @@ describe('ReviewScheduler.grade', () => {
 	it('gives another device the same schedule from the synced log', async () => {
 		const adapter = new MemoryAdapter();
 		const phone = await setup({ adapter, device: 'phone' });
-		for (let i = 0; i < 4; i++) phone.time.now = (await phone.scheduler.grade('abc', 3, 1200)).dueAt ?? 0;
+		for (let i = 0; i < 4; i++) phone.time.now = (await phone.grade('abc', 3, 1200)).dueAt ?? 0;
 		const laptop = await setup({ adapter, device: 'laptop' });
 		expect(laptop.scheduler.get('abc')).toEqual(phone.scheduler.get('abc'));
 		expect(laptop.store.get('abc')?.reviews[0]?.durationMs).toBe(1200);
@@ -85,6 +94,48 @@ describe('ReviewScheduler.grade', () => {
 		await scheduler.grade('abc', 3);
 		await store.record({ type: 'reset', card: 'abc' });
 		expect(scheduler.get('abc').phase).toBe('new');
+	});
+});
+
+describe('ReviewScheduler.undo', () => {
+	it('puts the card back where it was', async () => {
+		const { scheduler, grade, time } = await setup();
+		const before = await grade('abc', 3);
+		time.now = before.dueAt ?? 0;
+		const id = await scheduler.grade('abc', 1);
+		expect(scheduler.get('abc').lapses).toBe(1);
+		await scheduler.undo('abc', id);
+		expect(scheduler.get('abc')).toEqual(before);
+	});
+
+	it('goes by the new grade, even if it is given at the same moment', async () => {
+		const { scheduler, grade } = await setup();
+		const id = await scheduler.grade('abc', 1);
+		expect(scheduler.get('abc').phase).toBe('learning');
+		await scheduler.undo('abc', id);
+		expect((await grade('abc', 4)).phase).toBe('review');
+	});
+});
+
+describe('ReviewScheduler.setSuspended', () => {
+	it('takes a card out and brings it back with its history', async () => {
+		const { scheduler, grade } = await setup();
+		const before = await grade('abc', 3);
+		await scheduler.setSuspended('abc', true);
+		expect(scheduler.summary()).toMatchObject({ later: 0, suspended: 1 });
+		await scheduler.setSuspended('abc', false);
+		expect(scheduler.summary()).toMatchObject({ later: 1, suspended: 0 });
+		expect(scheduler.get('abc')).toEqual(before);
+	});
+
+	it('wins over what another device did, even if that one’s clock runs ahead', async () => {
+		const adapter = new MemoryAdapter();
+		const laptop = await setup({ adapter, device: 'laptop' });
+		laptop.time.now = T0 + DAY;
+		await laptop.scheduler.setSuspended('abc', true);
+		const phone = await setup({ adapter, device: 'phone' });
+		await phone.scheduler.setSuspended('abc', false);
+		expect(phone.scheduler.history('abc')?.suspended).toBe(false);
 	});
 });
 
@@ -123,10 +174,19 @@ describe('load balancing', () => {
 });
 
 describe('ReviewScheduler settings', () => {
+	it('goes by the FSRS-7 defaults unless there are own weights', async () => {
+		const intervals = async (weights: number[]) => {
+			const { scheduler } = await setup({ settings: { weights, fuzzDueDates: false } });
+			return scheduler.options('abc').map((o) => o.intervalDays);
+		};
+		expect(await intervals([])).toEqual(await intervals([...FSRS7_DEFAULT_WEIGHTS]));
+		expect(await intervals([])).not.toEqual(await intervals([...FSRS6_DEFAULT_WEIGHTS]));
+	});
+
 	it('reschedules from the logs when the settings change', async () => {
-		const { scheduler, settings, time } = await setup({ settings: { fuzzDueDates: false } });
-		time.now = (await scheduler.grade('abc', 3)).dueAt ?? 0;
-		const before = (await scheduler.grade('abc', 3)).intervalDays;
+		const { scheduler, grade, settings, time } = await setup({ settings: { fuzzDueDates: false } });
+		time.now = (await grade('abc', 3)).dueAt ?? 0;
+		const before = (await grade('abc', 3)).intervalDays;
 		settings.desiredRetention = 0.97;
 		await scheduler.configure();
 		expect(scheduler.get('abc').intervalDays).toBeLessThan(before);
@@ -137,9 +197,9 @@ describe('ReviewScheduler retention', () => {
 	const settings = { fuzzDueDates: false, decks: { dbms: { desiredRetention: 0.8 } } };
 
 	it('schedules each card for the target retention of its own deck', async () => {
-		const { scheduler, retention, time } = await setup({ settings });
+		const { scheduler, grade, retention, time } = await setup({ settings });
 		retention.set('dbms', 0.8);
-		time.now = Math.max((await scheduler.grade('abc', 3)).dueAt ?? 0, (await scheduler.grade('dbms', 3)).dueAt ?? 0);
+		time.now = Math.max((await grade('abc', 3)).dueAt ?? 0, (await grade('dbms', 3)).dueAt ?? 0);
 		expect(scheduler.options('dbms')[2]?.dueAt).toBeGreaterThan(scheduler.options('abc')[2]?.dueAt ?? Infinity);
 		await scheduler.grade('abc', 3);
 		await scheduler.grade('dbms', 3);
@@ -147,16 +207,16 @@ describe('ReviewScheduler retention', () => {
 	});
 
 	it('moves the due date at once when a card changes decks', async () => {
-		const { scheduler, retention, time } = await setup({ settings });
-		time.now = (await scheduler.grade('abc', 3)).dueAt ?? 0;
-		const before = (await scheduler.grade('abc', 3)).intervalDays;
+		const { scheduler, grade, retention, time } = await setup({ settings });
+		time.now = (await grade('abc', 3)).dueAt ?? 0;
+		const before = (await grade('abc', 3)).intervalDays;
 		retention.set('abc', 0.8);
 		expect(scheduler.get('abc').intervalDays).toBeGreaterThan(before);
 	});
 
 	it('goes on with the general one until changed deck settings are applied', async () => {
-		const { scheduler, retention, settings: current } = await setup({ settings: { fuzzDueDates: false } });
-		const general = await scheduler.grade('abc', 4);
+		const { scheduler, grade, retention, settings: current } = await setup({ settings: { fuzzDueDates: false } });
+		const general = await grade('abc', 4);
 		current.decks = { dbms: { desiredRetention: 0.8 } };
 		retention.set('abc', 0.8);
 		expect(scheduler.get('abc')).toEqual(general);
