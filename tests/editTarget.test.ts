@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCards, parseNoteCard, splitLines } from '../src/cards/parser';
 import { editTarget } from '../src/review/editTarget';
 
-const options = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'] };
+const options = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'], ownTags: ['card', 'sec'] };
 
 /** Opens the only card for editing, types `typed` at the cursor, and returns the note. */
 function typeInto(text: string, typed: string, card = parseCards(text, options)[0]): string {
@@ -35,17 +35,31 @@ describe('editTarget', () => {
 		['a question with an ID line', '> [!question] Q\n\n^abc\n\ntext', '> [!question] Q\n\n> [!answer]-\n> typed\n\n^abc\n\ntext'],
 		['a question with text right after', '> [!question] Q\n> more\ntext', '> [!question] Q\n> more\n\n> [!answer]-\n> typed\n\ntext'],
 		['a question with the ID on it', '> [!question] Q ^abc\n\ntext', '> [!question] Q\n\n> [!answer]-\n> typed\n\n^abc\n\ntext'],
+		['a tagged line', 'Explain 3NF;; #sec ^abc', 'Explain 3NF;;typed #sec ^abc'],
+		['a tag right after the separator', 'Explain 3NF;;#sec ^abc', 'Explain 3NF;;typed #sec ^abc'],
+		['a line with a tag after the ID', 'Explain 3NF;; ^abc #sec', 'Explain 3NF;;typed ^abc #sec'],
+		['a tagged title-only answer callout', '> [!question] Q\n\n> [!answer]- #sec', '> [!question] Q\n\n> [!answer]-\n> typed #sec'],
+		['an answer callout holding only a tag', '> [!question] Q\n\n> [!answer]-\n> #sec', '> [!question] Q\n\n> [!answer]-\n> typed #sec'],
+		['a tagged question with the ID on it', '> [!question] Q #sec ^abc', '> [!question] Q #sec\n\n> [!answer]-\n> typed\n\n^abc'],
+		['a question with a tag after the ID', '> [!question] Q ^abc #sec', '> [!question] Q #sec\n\n> [!answer]-\n> typed\n\n^abc'],
 	])('puts the cursor where the answer goes: %s', (_name, before, after) => {
 		const result = typeInto(before, 'typed');
 		expect(result).toBe(after);
 		const [old] = parseCards(before, options);
 		const [now, ...rest] = parseCards(result, options);
 		expect(rest).toEqual([]);
-		expect(now).toMatchObject({ front: old?.front, back: 'typed', blockId: old?.blockId });
+		expect(now).toMatchObject({ front: old?.front, back: 'typed', blockId: old?.blockId, tags: old?.tags });
 	});
 
 	it('goes below the front matter of an empty whole-note card', () => {
 		const text = '---\nsr-id: abc\n---';
-		expect(typeInto(text, 'typed', parseNoteCard(text, 'T', 'abc'))).toBe('---\nsr-id: abc\n---\ntyped');
+		expect(typeInto(text, 'typed', parseNoteCard(text, 'T', 'abc', []))).toBe('---\nsr-id: abc\n---\ntyped');
+	});
+
+	it.each([
+		['#card/dbms #sec', '#card/dbms #sec\n\ntyped'],
+		['---\nsr-id: abc\n---\n#card/dbms\n\n', '---\nsr-id: abc\n---\n#card/dbms\n\ntyped'],
+	])('goes below the tags of a whole-note card with nothing else in it: %j', (before, after) => {
+		expect(typeInto(before, 'typed', parseNoteCard(before, 'T', 'abc', options.ownTags))).toBe(after);
 	});
 });

@@ -20,11 +20,25 @@ export interface ScheduleSummary {
 	/** Due now, or for cards past the learning steps, at any time today. */
 	due: number;
 	later: number;
+	/** Cards that no deck lets through at the moment. */
+	paused: number;
 	suspended: number;
 }
 
-function configFrom(settings: SpacedRecallSettings): SchedulerConfig {
-	return { weights: settings.weights, desiredRetention: settings.desiredRetention, fuzz: settings.fuzzDueDates };
+/** What the scheduler needs to know about the cards in the vault. Logs can also hold cards since deleted. */
+export interface VaultCards {
+	/** Key of every card side. */
+	keys(): Iterable<string>;
+	/** True while the card's decks are off or leave it out. */
+	isPaused(key: string): boolean;
+	/** The card's target retention. */
+	retention(key: string): number;
+}
+
+/** A configuration for every target retention in use. The general one is first. */
+function configsFrom({ weights, fuzzDueDates, desiredRetention, decks }: SpacedRecallSettings): SchedulerConfig[] {
+	const own = Object.values(decks).flatMap((deck) => deck.desiredRetention ?? []);
+	return [...new Set([desiredRetention, ...own])].map((retention) => ({ weights, desiredRetention: retention, fuzz: fuzzDueDates }));
 }
 
 /**
@@ -33,28 +47,28 @@ function configFrom(settings: SpacedRecallSettings): SchedulerConfig {
  * the card's history or the settings change.
  */
 export class ReviewScheduler {
-	private engine: CardScheduler | null = null;
+	/** One for each target retention. */
+	private engines = new Map<number, CardScheduler>();
 	private configKey = '';
 	private memo = new Map<string, { version: string; schedule: CardSchedule }>();
 	private grading: Promise<unknown> = Promise.resolve();
 
-	/** `cardKeys` lists the card sides now in the vault. Logs can also hold cards since deleted. */
 	constructor(
 		private readonly store: ReviewStore,
 		private readonly settings: () => SpacedRecallSettings,
-		private readonly cardKeys: () => Iterable<string>,
+		private readonly cards: VaultCards,
 		private readonly clock: () => number = () => Date.now(),
 	) {}
 
 	/** Applies the current settings. Call it once before use and after settings change. */
 	async configure(): Promise<void> {
-		const config = configFrom(this.settings());
-		const key = JSON.stringify(config);
+		const configs = configsFrom(this.settings());
+		const key = JSON.stringify(configs);
 		if (key === this.configKey) return;
-		const engine = await createCardScheduler(config);
+		const engines = await Promise.all(configs.map(async (config) => [config.desiredRetention, await createCardScheduler(config)] as const));
 		// Settings changed again while this was loading: the later call applies them.
-		if (key !== JSON.stringify(configFrom(this.settings()))) return;
-		this.engine = engine;
+		if (key !== JSON.stringify(configsFrom(this.settings()))) return;
+		this.engines = new Map(engines);
 		this.configKey = key;
 		this.memo.clear();
 	}
@@ -64,14 +78,19 @@ export class ReviewScheduler {
 		this.memo.clear();
 	}
 
+	/** What the logs say about a card, if it has any history. */
+	history(key: string): CardHistory | undefined {
+		return this.store.get(key);
+	}
+
 	/** Where a card stands. A card with no history is new. */
 	get(key: string): CardSchedule {
 		const history = this.store.get(key);
 		const reviews = history?.reviews ?? [];
-		const version = versionOf(history);
+		const version = `${this.cards.retention(key)}:${versionOf(history)}`;
 		const known = this.memo.get(key);
 		if (known?.version === version) return known.schedule;
-		const schedule = this.ready().replay(key, reviews);
+		const schedule = this.engineFor(key).replay(key, reviews);
 		this.memo.set(key, { version, schedule });
 		return schedule;
 	}
@@ -100,8 +119,8 @@ export class ReviewScheduler {
 	/** How many cards are due on each local day, by `localDay` number, leaving out `except`. */
 	dueCounts(except?: string): Map<number, number> {
 		const counts = new Map<number, number>();
-		for (const key of this.cardKeys()) {
-			if (key === except || this.store.get(key)?.suspended) continue;
+		for (const key of this.cards.keys()) {
+			if (key === except || this.store.get(key)?.suspended || this.cards.isPaused(key)) continue;
 			const { dueAt } = this.get(key);
 			if (dueAt === null) continue;
 			const day = localDay(dueAt);
@@ -110,21 +129,13 @@ export class ReviewScheduler {
 		return counts;
 	}
 
-	/** Every card side that can be reviewed, now or later, with its schedule. Suspended cards are left out. */
-	candidates(): { key: string; schedule: CardSchedule }[] {
-		const found: { key: string; schedule: CardSchedule }[] = [];
-		for (const key of this.cardKeys()) {
-			if (!this.store.get(key)?.suspended) found.push({ key, schedule: this.get(key) });
-		}
-		return found;
-	}
-
 	summary(): ScheduleSummary {
 		const now = this.clock();
-		const summary: ScheduleSummary = { new: 0, due: 0, later: 0, suspended: 0 };
-		for (const key of this.cardKeys()) {
+		const summary: ScheduleSummary = { new: 0, due: 0, later: 0, paused: 0, suspended: 0 };
+		for (const key of this.cards.keys()) {
 			const schedule = this.get(key);
 			if (this.store.get(key)?.suspended) summary.suspended++;
+			else if (this.cards.isPaused(key)) summary.paused++;
 			else if (schedule.dueAt === null) summary.new++;
 			else if (isDue(schedule, now)) summary.due++;
 			else summary.later++;
@@ -132,9 +143,12 @@ export class ReviewScheduler {
 		return summary;
 	}
 
-	private ready(): CardScheduler {
-		if (!this.engine) throw new Error('Spaced Recall: the scheduler was used before configure()');
-		return this.engine;
+	/** The engine for a card's target retention. Until `configure` has added a new one, the general one stands in. */
+	private engineFor(key: string): CardScheduler {
+		const [general] = this.engines.values();
+		const engine = this.engines.get(this.cards.retention(key)) ?? general;
+		if (!engine) throw new Error('Spaced Recall: the scheduler was used before configure()');
+		return engine;
 	}
 
 	/**
@@ -148,7 +162,7 @@ export class ReviewScheduler {
 
 	private choices(key: string, t: number): Omit<GradeChoice, 'label'>[] {
 		const reviews: ReviewEntry[] = this.store.get(key)?.reviews ?? [];
-		const outcomes = this.ready().outcomes(reviews, t);
+		const outcomes = this.engineFor(key).outcomes(reviews, t);
 		const balance = this.settings().balanceLoad && outcomes.some((o) => o.window);
 		const counts = balance ? this.dueCounts(key) : null;
 		const load = counts ? (day: number) => counts.get(localDay(t + day * DAY_MS)) ?? 0 : undefined;

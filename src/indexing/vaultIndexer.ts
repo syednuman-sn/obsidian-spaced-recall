@@ -1,11 +1,21 @@
-import { App, CachedMetadata, Component, getAllTags, TAbstractFile, TFile } from 'obsidian';
+import { App, CachedMetadata, Component, parseFrontMatterTags, TAbstractFile, TFile } from 'obsidian';
 import { assignBlockIds, uniqueBlockId } from '../cards/blockIds';
 import { CardIndex } from '../cards/cardIndex';
-import { indexNote, isNoteCard, NOTE_ID_KEY, NoteInfo, noteIdFrom, parserOptions } from '../cards/noteCards';
+import { indexNote, NOTE_ID_KEY, NoteInfo, NoteTag, parserOptions } from '../cards/noteCards';
+import type { IndexedCard } from '../cards/types';
 import { SpacedRecallSettings } from '../settings';
 
 function isMarkdown(file: TAbstractFile | null): file is TFile {
 	return file instanceof TFile && file.extension === 'md';
+}
+
+function tagsIn(cache: CachedMetadata | null): NoteTag[] {
+	const inFrontMatter = parseFrontMatterTags(cache?.frontmatter ?? null) ?? [];
+	const inText = cache?.tags ?? [];
+	return [
+		...inFrontMatter.map((tag) => ({ tag, line: null })),
+		...inText.map(({ tag, position }) => ({ tag, line: position.start.line })),
+	];
 }
 
 /**
@@ -52,6 +62,7 @@ export class VaultIndexer extends Component {
 				this.index.renameNote(oldPath, file.path);
 				this.retarget(oldPath, file.path);
 				this.notify();
+				if (isMarkdown(file)) void this.reindexMoved(file);
 			}),
 		);
 		this.registerEvent(
@@ -102,8 +113,9 @@ export class VaultIndexer extends Component {
 		for (const listener of this.listeners) listener();
 	}
 
-	/** Writes missing and duplicate IDs into one note. Returns how many it wrote. */
+	/** Writes missing IDs into one note, and puts right those that are copies or misplaced. Returns how many are new. */
 	async writeIds(file: TFile): Promise<number> {
+		await this.whenIndexed;
 		const { path } = file;
 		let written = 0;
 		await this.app.vault.process(file, (data) => {
@@ -114,17 +126,13 @@ export class VaultIndexer extends Component {
 			return result.text;
 		});
 
-		const cache = this.app.metadataCache.getFileCache(file);
-		const frontmatter: Record<string, unknown> | null = cache?.frontmatter ?? null;
-		if (isNoteCard(this.tagsOf(cache), this.settings())) {
-			const current = noteIdFrom(frontmatter);
-			if (!current || this.index.isTakenElsewhere(current, path)) {
-				const id = uniqueBlockId((candidate) => this.index.hasId(candidate));
-				await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
-					fm[NOTE_ID_KEY] = id;
-				});
-				written++;
-			}
+		const noteCard = this.index.cardsIn(path).find((card) => card.format === 'note');
+		if (noteCard && this.index.needsId(noteCard)) {
+			const id = uniqueBlockId((candidate) => this.index.hasId(candidate));
+			await this.app.fileManager.processFrontMatter(file, (fm: Record<string, unknown>) => {
+				fm[NOTE_ID_KEY] = id;
+			});
+			written++;
 		}
 		this.pending.delete(path);
 		return written;
@@ -135,7 +143,7 @@ export class VaultIndexer extends Component {
 		let notes = 0;
 		let ids = 0;
 		for (const path of this.index.paths()) {
-			if (!this.index.cardsIn(path).some((c) => this.index.needsId(c))) continue;
+			if (!this.hasIdsToWrite(this.index.cardsIn(path))) continue;
 			const file = this.app.vault.getAbstractFileByPath(path);
 			if (!isMarkdown(file)) continue;
 			const n = await this.writeIds(file);
@@ -147,22 +155,36 @@ export class VaultIndexer extends Component {
 		return { notes, ids };
 	}
 
-	private tagsOf(cache: CachedMetadata | null): string[] {
-		return cache ? (getAllTags(cache) ?? []) : [];
+	private hasIdsToWrite(cards: IndexedCard[]): boolean {
+		return cards.some((card) => card.misplacedId || this.index.needsId(card));
+	}
+
+	/** Reads a moved note again: its name is the question of a whole-note card, and its folder can be a deck. */
+	private async reindexMoved(file: TFile): Promise<void> {
+		try {
+			const text = await this.app.vault.cachedRead(file);
+			// It may have been deleted while it was read.
+			if (this.app.vault.getAbstractFileByPath(file.path) !== file) return;
+			this.indexText(file, text, this.app.metadataCache.getFileCache(file));
+			this.notify();
+		} catch (error) {
+			console.error(`Spaced Recall: could not read ${file.path}`, error);
+		}
 	}
 
 	private indexText(file: TFile, text: string, cache: CachedMetadata | null): void {
 		const note: NoteInfo = {
 			path: file.path,
 			title: file.basename,
-			tags: this.tagsOf(cache),
+			tags: tagsIn(cache),
 			frontmatter: cache?.frontmatter ?? null,
+			editedAt: file.stat.mtime,
 		};
 		const cards = indexNote(text, note, this.settings());
 		if (cards.length === 0) this.index.removeNote(file.path);
 		else this.index.setNote(file.path, cards);
 
-		if (this.settings().autoWriteIds && this.touched.has(file.path) && cards.some((c) => this.index.needsId(c))) {
+		if (this.settings().autoWriteIds && this.touched.has(file.path) && this.hasIdsToWrite(cards)) {
 			this.pending.add(file.path);
 			if (this.app.workspace.getActiveFile()?.path !== file.path) void this.flushPending();
 		} else {

@@ -1,8 +1,8 @@
-import { ID_LINE, parseCards, ParserOptions, splitLines } from './parser';
+import { readIdLine, splitBlockId } from './cardMarks';
+import { parseCards, ParserOptions, splitLines } from './parser';
 import { CardSideRef, ParsedCard } from './types';
 
 const ID_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
-const TRAILING_ID = /(\s)\^[A-Za-z0-9-]+(\s*)$/;
 
 /** A random six-character ID in the style Obsidian uses for block links. */
 export function randomBlockId(random: () => number = Math.random): string {
@@ -52,14 +52,15 @@ export interface AssignOptions {
 
 export interface AssignResult {
 	text: string;
-	/** IDs written, in source order. `replaced` is the duplicate ID that was swapped out, if any. */
+	/** New IDs, in source order. `replaced` is the duplicate ID that was swapped out, if any. */
 	assigned: { line: number; id: string; replaced: string | null }[];
 }
 
 /**
  * Writes a block ID for every card that has none, and a fresh one for any card
- * whose ID is used earlier in the note or in another note. Text that needs no
- * change is returned as it was.
+ * whose ID is used earlier in the note or in another note. An ID with tags
+ * typed beside it is put last again. Text that needs no change is returned as
+ * it was.
  */
 export function assignBlockIds(text: string, parser: ParserOptions, opts: AssignOptions): AssignResult {
 	const cards = parseCards(text, parser);
@@ -73,26 +74,28 @@ export function assignBlockIds(text: string, parser: ParserOptions, opts: Assign
 	const isTaken = (id: string) => inThisNote.has(id) || opts.isTakenElsewhere(id);
 
 	const seen = new Set<string>();
-	const jobs: { card: ParsedCard; id: string; replaced: string | null }[] = [];
+	const jobs: { card: ParsedCard; id: string }[] = [];
 	for (const card of cards) {
 		if (card.blockId && !seen.has(card.blockId) && !opts.isTakenElsewhere(card.blockId)) {
 			seen.add(card.blockId);
+			if (card.misplacedId) jobs.push({ card, id: card.blockId });
 			continue;
 		}
 		const id = uniqueBlockId(isTaken, opts.random);
 		inThisNote.add(id);
-		jobs.push({ card, id, replaced: card.blockId });
+		jobs.push({ card, id });
 	}
 	if (jobs.length === 0) return { text, assigned: [] };
 
 	// Edit from the bottom up so earlier line numbers stay valid.
-	for (const job of [...jobs].reverse()) {
-		if (job.replaced) replaceId(lines, job.card, job.id);
-		else insertId(lines, job.card, job.id);
+	for (const { card, id } of [...jobs].reverse()) {
+		if (card.blockId) rewriteId(lines, card, id);
+		else insertId(lines, card, id);
 	}
+	const added = jobs.filter(({ card, id }) => card.blockId !== id);
 	return {
 		text: lines.join(eol),
-		assigned: jobs.map((j) => ({ line: j.card.startLine, id: j.id, replaced: j.replaced })),
+		assigned: added.map(({ card, id }) => ({ line: card.startLine, id, replaced: card.blockId })),
 	};
 }
 
@@ -110,9 +113,15 @@ function insertId(lines: string[], card: ParsedCard, id: string): void {
 	lines.splice(after, 0, ...insert);
 }
 
-function replaceId(lines: string[], card: ParsedCard, id: string): void {
-	const n = card.endLine;
-	const line = lines[n] ?? '';
-	if (ID_LINE.test(line)) lines[n] = `^${id}`;
-	else lines[n] = line.replace(TRAILING_ID, `$1^${id}$2`);
+/** Writes `id` in place of the card's current one, last in its line even if tags were typed after it. */
+function rewriteId(lines: string[], card: ParsedCard, id: string): void {
+	const line = lines[card.endLine] ?? '';
+	const idLine = readIdLine(line);
+	if (!idLine) {
+		lines[card.endLine] = `${splitBlockId(line).text.trimEnd()} ^${id}`;
+		return;
+	}
+	lines[card.endLine] = `^${id}`;
+	// A callout's ID has to be alone on its line, so tags go up to the question.
+	if (idLine.tags.length > 0) lines[card.startLine] = [(lines[card.startLine] ?? '').trimEnd(), ...idLine.tags].join(' ');
 }

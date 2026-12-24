@@ -94,9 +94,11 @@ export class PluginSettingTab {
 	) {}
 }
 
+// The screens are checked in Obsidian itself, so these only need to exist.
 export class Setting {}
-
-// The review pane is checked in Obsidian itself, so these only need to exist.
+export class ToggleComponent {}
+export class Modal {}
+export class Menu {}
 export class ItemView extends Component {}
 export class MarkdownView {}
 export class MarkdownRenderer {}
@@ -107,6 +109,6 @@ export function debounce<T extends unknown[]>(fn: (...args: T) => unknown): (...
 	return (...args: T) => void fn(...args);
 }
 
-export function getAllTags(cache: { tags?: { tag: string }[]; frontmatter?: { tags?: string[] } }): string[] {
-	return [...(cache.tags ?? []).map((t) => t.tag), ...(cache.frontmatter?.tags ?? []).map((t) => `#${t}`)];
+export function parseFrontMatterTags(frontmatter: { tags?: string[] } | null): string[] | null {
+	return frontmatter?.tags?.map((tag) => `#${tag}`) ?? null;
 }

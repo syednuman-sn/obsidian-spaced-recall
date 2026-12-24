@@ -1,21 +1,18 @@
+import { inlineTags, readIdLine, splitBlockId, withoutOwnTags } from './cardMarks';
 import { ParsedCard } from './types';
 
-/** Settings the parser needs. Callout type names are compared case-insensitively. */
+/** Settings the parser needs. Callout type names and tags are compared case-insensitively. */
 export interface ParserOptions {
 	questionCalloutTypes: string[];
 	answerCalloutTypes: string[];
+	/** Tags that tell the plugin what to do with a card. They are left out of its question and answer. */
+	ownTags: string[];
 }
 
-/** A line that is only a block ID, e.g. `^ab12cd`. */
-export const ID_LINE = /^\^([A-Za-z0-9-]+)\s*$/;
-/** A block ID at the end of a line, e.g. `text ^ab12cd`. */
-const TRAILING_ID = /\s\^([A-Za-z0-9-]+)\s*$/;
 /** A top-level callout header: `> [!type]- Title`. Nested callouts (`> >`) are ignored. */
 const CALLOUT_HEADER = /^>\s*\[!([^\]\s]+)\]([+-]?)[ \t]*(.*)$/;
 /** List markers, task boxes and heading marks before an inline card's front. */
 const LEADING_MARKER = /^(?:#{1,6}\s+|(?:[-*+]|\d+[.)])\s+(?:\[.\]\s+)?)/;
-/** An inline tag. Obsidian tags need at least one non-digit character. */
-const TAG = /(?:^|\s)#([\p{L}\p{N}_/-]*[\p{L}_/-][\p{L}\p{N}_/-]*)/gu;
 
 export function splitLines(text: string): string[] {
 	return text.split(/\r?\n/);
@@ -80,28 +77,13 @@ function blankInlineSpans(line: string): string {
 	return line.replace(/(`+)[^`]*?\1|\$[^$\n]+\$|%%.*?%%/g, (m) => '\u0000'.repeat(m.length));
 }
 
-export function inlineTags(text: string): string[] {
-	const tags = new Set<string>();
-	for (const m of text.matchAll(TAG)) {
-		if (m[1]) tags.add(m[1]);
-	}
-	return [...tags];
-}
-
-function stripTrailingId(text: string): { text: string; id: string | null } {
-	const m = TRAILING_ID.exec(text);
-	if (!m) return { text, id: null };
-	return { text: text.slice(0, m.index), id: m[1] ?? null };
-}
-
-/** Like `stripTrailingId`, for callout text whose leading space is already gone, so the ID can be all there is. */
-function stripCalloutId(text: string): { text: string; id: string | null } {
-	const stripped = stripTrailingId(` ${text}`);
-	return { text: stripped.text.slice(1), id: stripped.id };
+/** The tags in the parts of a card, leaving out code and math. */
+function tagsIn(parts: string[]): string[] {
+	return [...new Set(parts.flatMap((part) => inlineTags(blankInlineSpans(part))))];
 }
 
 /** Parses one line as a `front;;back` or `front;;;back` card, or returns null. */
-export function parseInlineLine(line: string, lineNo: number): ParsedCard | null {
+export function parseInlineLine(line: string, lineNo: number, ownTags: string[]): ParsedCard | null {
 	const trimmedStart = line.trimStart();
 	if (trimmedStart.startsWith('>') || trimmedStart.startsWith('|')) return null;
 	const blanked = blankInlineSpans(line);
@@ -111,20 +93,23 @@ export function parseInlineLine(line: string, lineNo: number): ParsedCard | null
 	while (blanked[at + run] === ';') run++;
 	if (run > 3) return null;
 
-	const { text: body, id } = stripTrailingId(line);
-	const front = line.slice(0, at).trimStart().replace(LEADING_MARKER, '').trim();
+	const { text, id, tagsAfterId } = splitBlockId(line);
+	const frontText = line.slice(0, at);
+	const backText = text.slice(at + run);
+	const front = withoutOwnTags(frontText.trimStart().replace(LEADING_MARKER, ''), ownTags);
 	if (front === '') return null;
-	const back = at + run <= body.length ? body.slice(at + run).trim() : '';
+	const back = withoutOwnTags(backText, ownTags);
 	return {
 		format: run === 3 ? 'reversed' : 'basic',
 		front,
 		back,
 		emptyAnswer: back === '',
 		blockId: id,
+		misplacedId: tagsAfterId,
 		startLine: lineNo,
 		endLine: lineNo,
 		hasAnswerBlock: true,
-		tags: inlineTags(blankInlineSpans(body)),
+		tags: tagsIn([frontText, backText]),
 	};
 }
 
@@ -152,8 +137,26 @@ function readCallout(lines: string[], start: number): CalloutBlock | null {
 	return { type: (header[1] ?? '').toLowerCase(), title: header[3] ?? '', body, start, end };
 }
 
-function joinTrim(parts: string[]): string {
-	return parts.join('\n').trim();
+/**
+ * Finds the ID of a card that ends with the callout `last`, and takes it out of
+ * the callout's text. It can be on the last line (`> text ^id`) or, as Obsidian
+ * recommends for callouts, on its own line below.
+ */
+function takeCalloutId(lines: string[], last: CalloutBlock): { id: string | null; endLine: number; tags: string[]; misplaced: boolean } {
+	const inBody = last.body.length > 0;
+	const lastLine = (inBody ? last.body[last.body.length - 1] : last.title) ?? '';
+	// The space in front stands for the `>` that is gone, so the ID can be all there is.
+	const { text, id, tagsAfterId } = splitBlockId(` ${lastLine}`);
+	if (id) {
+		if (inBody) last.body[last.body.length - 1] = text.slice(1);
+		else last.title = text.slice(1);
+		return { id, endLine: last.end, tags: [], misplaced: tagsAfterId };
+	}
+	let n = last.end + 1;
+	if ((lines[n] ?? '').trim() === '' && readIdLine(lines[n + 1] ?? '')) n++;
+	const idLine = readIdLine(lines[n] ?? '');
+	if (!idLine) return { id: null, endLine: last.end, tags: [], misplaced: false };
+	return { id: idLine.id, endLine: n, tags: idLine.tags, misplaced: idLine.tags.length > 0 };
 }
 
 /**
@@ -164,7 +167,7 @@ function joinTrim(parts: string[]): string {
 function parseCalloutCard(
 	lines: string[],
 	start: number,
-	opts: { question: Set<string>; answer: Set<string> },
+	opts: { question: Set<string>; answer: Set<string>; ownTags: string[] },
 ): ParsedCard | null {
 	const q = readCallout(lines, start);
 	if (!q || !opts.question.has(q.type)) return null;
@@ -173,55 +176,27 @@ function parseCalloutCard(
 	while (next < lines.length && (lines[next] ?? '').trim() === '') next++;
 	const candidate = next < lines.length ? readCallout(lines, next) : null;
 	const a = candidate && opts.answer.has(candidate.type) ? candidate : null;
-	const last = a ?? q;
+	const id = takeCalloutId(lines, a ?? q);
 
-	// The ID can be on the last line of the block (`> text ^id`) or, as
-	// Obsidian recommends for callouts, on its own line after it.
-	let blockId: string | null = null;
-	let endLine = last.end;
-	const lastLines = last.body.length > 0 ? last.body : null;
-	if (lastLines) {
-		const { text, id } = stripCalloutId(lastLines[lastLines.length - 1] ?? '');
-		if (id) {
-			blockId = id;
-			lastLines[lastLines.length - 1] = text;
-		}
-	} else {
-		const { text, id } = stripCalloutId(last.title);
-		if (id) {
-			blockId = id;
-			last.title = text;
-		}
-	}
-	if (!blockId) {
-		let k = last.end + 1;
-		if ((lines[k] ?? '').trim() === '' && ID_LINE.test(lines[k + 1] ?? '')) k++;
-		const m = ID_LINE.exec(lines[k] ?? '');
-		if (m?.[1]) {
-			blockId = m[1];
-			endLine = k;
-		}
-	}
-
-	const front = joinTrim([q.title, ...q.body]);
+	const front = withoutOwnTags([withoutOwnTags(q.title, opts.ownTags), ...q.body].join('\n'), opts.ownTags);
 	// The answer callout's title is usually a label such as "Answer"; it is
 	// only used as the answer when the body is empty.
 	let back = '';
 	if (a) {
-		back = joinTrim(a.body);
-		if (back === '') back = a.title.trim();
+		back = withoutOwnTags(a.body.join('\n'), opts.ownTags);
+		if (back === '') back = withoutOwnTags(a.title, opts.ownTags);
 	}
-	const tagSource = [q.title, ...q.body, ...(a ? [a.title, ...a.body] : [])].map(blankInlineSpans).join('\n');
 	return {
 		format: 'callout',
 		front,
 		back,
 		emptyAnswer: back === '',
-		blockId,
+		blockId: id.id,
+		misplacedId: id.misplaced,
 		startLine: start,
-		endLine,
+		endLine: id.endLine,
 		hasAnswerBlock: a !== null,
-		tags: inlineTags(tagSource),
+		tags: tagsIn([q.title, ...q.body, ...(a ? [a.title, ...a.body] : []), ...id.tags]),
 	};
 }
 
@@ -232,6 +207,7 @@ export function parseCards(text: string, options: ParserOptions): ParsedCard[] {
 	const callouts = {
 		question: new Set(options.questionCalloutTypes.map((t) => t.trim().toLowerCase()).filter(Boolean)),
 		answer: new Set(options.answerCalloutTypes.map((t) => t.trim().toLowerCase()).filter(Boolean)),
+		ownTags: options.ownTags,
 	};
 	const cards: ParsedCard[] = [];
 	for (let i = 0; i < lines.length; i++) {
@@ -248,7 +224,7 @@ export function parseCards(text: string, options: ParserOptions): ParsedCard[] {
 			while (i + 1 < lines.length && (lines[i + 1] ?? '').startsWith('>')) i++;
 			continue;
 		}
-		const card = parseInlineLine(line, i);
+		const card = parseInlineLine(line, i, options.ownTags);
 		if (card) cards.push(card);
 	}
 	return cards;
@@ -268,15 +244,16 @@ export function noteBody(text: string): { body: string; bodyStartLine: number } 
  * Makes a whole-note card: the note's title is the front and its body the
  * back. Its ID lives in front matter, since a note has no single block.
  */
-export function parseNoteCard(text: string, title: string, noteId: string | null): ParsedCard {
+export function parseNoteCard(text: string, title: string, noteId: string | null, ownTags: string[]): ParsedCard {
 	const { body, bodyStartLine } = noteBody(text);
-	const back = body.trim();
+	const back = withoutOwnTags(body, ownTags);
 	return {
 		format: 'note',
 		front: title,
 		back,
 		emptyAnswer: back === '',
 		blockId: noteId,
+		misplacedId: false,
 		startLine: bodyStartLine,
 		endLine: Math.max(bodyStartLine, splitLines(text).length - 1),
 		hasAnswerBlock: true,
@@ -286,6 +263,6 @@ export function parseNoteCard(text: string, title: string, noteId: string | null
 
 /** Finds `card` again in newer text of its note, by its ID. */
 export function findCard(text: string, card: ParsedCard, options: ParserOptions): ParsedCard | null {
-	if (card.format === 'note') return parseNoteCard(text, card.front, card.blockId);
+	if (card.format === 'note') return parseNoteCard(text, card.front, card.blockId, options.ownTags);
 	return parseCards(text, options).find((c) => c.blockId === card.blockId) ?? null;
 }

@@ -130,4 +130,52 @@ describe('VaultIndexer', () => {
 		expect(app.text('a.md')).toMatch(/^q;;a \^[a-z0-9]{6}$/);
 		expect(app.text('untouched.md')).toBe('q;;a');
 	});
+
+	it('tells a tag on one card from a tag on the whole note', async () => {
+		const { index } = await setup((a) => a.addNote('a.md', '#review/dbms\n\nq;;a\nr;;b #sec'));
+		expect(index.cardsIn('a.md').map((c) => [c.decks[0]?.name, c.temporary])).toEqual([
+			['dbms', false],
+			['dbms', true],
+		]);
+	});
+
+	it('reads tags in properties', async () => {
+		const { index } = await setup((a) => a.addNote('Joins.md', '---\ntags: [card/dbms, sec]\n---\nInner and outer joins.'));
+		expect(index.cardsIn('Joins.md')).toMatchObject([{ format: 'note', temporary: true, decks: [{ name: 'dbms' }] }]);
+	});
+
+	it('gives cards their new deck and title when a note is moved', async () => {
+		const { app, index } = await setup((a) => a.addNote('Uni/OS/Old.md', '#card\ntext\n\nq;;a ^abc123'), { deckSource: 'folders' });
+		app.rename('Uni/OS/Old.md', 'Uni/DBMS/New.md');
+		await settle();
+		expect(index.cardsIn('Uni/DBMS/New.md')).toMatchObject([
+			{ front: 'New', decks: [{ name: 'Uni/DBMS' }] },
+			{ front: 'q', decks: [{ name: 'Uni/DBMS' }] },
+		]);
+		expect(index.get('abc123')?.path).toBe('Uni/DBMS/New.md');
+	});
+
+	it('keeps a card known by its ID when a tag is typed after it, and then puts the ID last again', async () => {
+		const { app, index } = await setup((a) => {
+			a.addNote('a.md', 'q;;a ^abc123');
+			a.addNote('other.md', '');
+		});
+		app.open('a.md');
+		app.setText('a.md', 'q;;a ^abc123 #sec');
+		await settle();
+		expect(app.text('a.md')).toBe('q;;a ^abc123 #sec');
+		expect(index.get('abc123')).toMatchObject({ back: 'a', temporary: true });
+		expect(index.stats()).toMatchObject({ missingIds: 0, duplicateIds: 0 });
+
+		app.open('other.md');
+		await settle();
+		expect(app.text('a.md')).toBe('q;;a #sec ^abc123');
+		expect(index.get('abc123')).toMatchObject({ back: 'a', temporary: true });
+	});
+
+	it('puts IDs last again on request, without counting them as new', async () => {
+		const { app, indexer } = await setup((a) => a.addNote('a.md', 'q;;a ^abc123 #sec'));
+		expect(await indexer.writeIdsEverywhere()).toEqual({ notes: 0, ids: 0 });
+		expect(app.text('a.md')).toBe('q;;a #sec ^abc123');
+	});
 });

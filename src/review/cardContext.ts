@@ -1,10 +1,10 @@
-import { ID_LINE, maskedLines, splitLines } from '../cards/parser';
+import { readIdLine, splitBlockId } from '../cards/cardMarks';
+import { maskedLines, splitLines } from '../cards/parser';
 import type { ParsedCard } from '../cards/types';
 
 /** How many lines to show on each side of the card. */
 const CONTEXT_LINES = 8;
 const HEADING = /^(#{1,6})\s+(.*)$/;
-const TRAILING_ID = /\s\^[A-Za-z0-9-]+\s*$/;
 
 /** Where a card sits in its note. The card itself is left out, so this never gives away its answer. */
 export interface CardContext {
@@ -27,7 +27,7 @@ export function cardContext(text: string, card: ParsedCard): CardContext {
 		const m = heading(n);
 		if (!m?.[1] || m[1].length >= level) continue;
 		level = m[1].length;
-		headings.unshift((m[2] ?? '').replace(TRAILING_ID, '').trim());
+		headings.unshift(splitBlockId(m[2] ?? '').text.trim());
 	}
 
 	let from = card.startLine;
@@ -51,8 +51,8 @@ function frontMatterEnd(lines: string[]): number {
 
 function excerpt(lines: string[]): string {
 	return lines
-		.filter((l) => !ID_LINE.test(l))
-		.map((l) => l.replace(TRAILING_ID, ''))
+		.filter((l) => !readIdLine(l))
+		.map((l) => splitBlockId(l).text)
 		.join('\n')
 		.trim();
 }

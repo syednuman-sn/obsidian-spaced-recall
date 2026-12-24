@@ -19,6 +19,8 @@ export interface ParsedCard {
 	emptyAnswer: boolean;
 	/** The block ID already in the source (without `^`), or null if none yet. */
 	blockId: string | null;
+	/** True when a tag beside the ID hides it from Obsidian, until writing IDs puts it last again. */
+	misplacedId: boolean;
 	/** First line of the card in the note, 0-based. */
 	startLine: number;
 	/** Last line of the card in the note, 0-based and inclusive. Includes the ID line if any. */
@@ -32,12 +34,24 @@ export interface ParsedCard {
 	tags: string[];
 }
 
+/** A deck that a card is in. */
+export interface DeckRef {
+	/** The deck's path as written, such as `DBMS/Joins`. */
+	name: string;
+	/** Keys of this deck and the decks above it, nearest first: `['dbms/joins', 'dbms']`. Settings are saved by key. */
+	keys: string[];
+}
+
 /** A card the index knows about, tied to its note. */
 export interface IndexedCard extends ParsedCard {
 	/** Vault path of the note. */
 	path: string;
-	/** Tags on the note plus tags on the card, without `#`. */
-	allTags: string[];
+	/** When the note was last changed, in milliseconds since the epoch. */
+	editedAt: number;
+	/** The decks it is in, always at least one. */
+	decks: DeckRef[];
+	/** Only needed for a while, such as until an exam. Set by a tag on the card or its note. */
+	temporary: boolean;
 }
 
 /**

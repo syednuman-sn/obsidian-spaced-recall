@@ -1,5 +1,5 @@
 import { SpacedRecallSettings } from '../settings';
-import { normalizeTag } from './decks';
+import { decksOf, isTagUnder } from './decks';
 import { parseCards, parseNoteCard, ParserOptions } from './parser';
 import { IndexedCard } from './types';
 
@@ -10,7 +10,15 @@ export function parserOptions(settings: SpacedRecallSettings): ParserOptions {
 	return {
 		questionCalloutTypes: settings.questionCalloutTypes,
 		answerCalloutTypes: settings.answerCalloutTypes,
+		ownTags: [settings.deckTagPrefix, settings.noteCardTag, settings.temporaryTag],
 	};
+}
+
+export interface NoteTag {
+	/** With or without `#`. */
+	tag: string;
+	/** The line it is on, 0-based, or null for a tag in front matter. */
+	line: number | null;
 }
 
 /** What the indexer knows about a note besides its text. */
@@ -18,15 +26,12 @@ export interface NoteInfo {
 	path: string;
 	/** The note's name without extension: the front of a whole-note card. */
 	title: string;
-	/** Tags from front matter and the body, with or without `#`. */
-	tags: string[];
+	/** Every tag in the note, those on cards included. */
+	tags: NoteTag[];
 	/** The note's front matter, if any. */
 	frontmatter: Record<string, unknown> | null;
-}
-
-export function isNoteCard(tags: string[], settings: SpacedRecallSettings): boolean {
-	const want = normalizeTag(settings.noteCardTag);
-	return want !== '' && tags.some((t) => normalizeTag(t) === want);
+	/** When the note was last changed, in milliseconds since the epoch. */
+	editedAt: number;
 }
 
 export function noteIdFrom(frontmatter: Record<string, unknown> | null): string | null {
@@ -35,16 +40,26 @@ export function noteIdFrom(frontmatter: Record<string, unknown> | null): string 
 	return null;
 }
 
-/** All cards in one note, tagged with the note's tags. */
+/**
+ * All cards in one note, with their decks. A tag on a card is about that card.
+ * A tag anywhere else in the note is about all of its cards.
+ */
 export function indexNote(text: string, note: NoteInfo, settings: SpacedRecallSettings): IndexedCard[] {
-	const noteTags = note.tags.map(normalizeTag);
-	const cards = parseCards(text, parserOptions(settings));
-	if (isNoteCard(note.tags, settings)) {
-		cards.unshift(parseNoteCard(text, note.title, noteIdFrom(note.frontmatter)));
+	const options = parserOptions(settings);
+	const cards = parseCards(text, options);
+	const isOnCard = (line: number) => cards.some((card) => line >= card.startLine && line <= card.endLine);
+	const noteTags = note.tags.filter(({ line }) => line === null || !isOnCard(line)).map(({ tag }) => tag);
+	if (noteTags.some((tag) => isTagUnder(tag, settings.noteCardTag))) {
+		cards.unshift(parseNoteCard(text, note.title, noteIdFrom(note.frontmatter), options.ownTags));
 	}
-	return cards.map((card) => ({
-		...card,
-		path: note.path,
-		allTags: [...new Set([...noteTags, ...card.tags.map(normalizeTag)])],
-	}));
+	return cards.map((card) => {
+		const tags = [...noteTags, ...card.tags];
+		return {
+			...card,
+			path: note.path,
+			editedAt: note.editedAt,
+			decks: decksOf({ format: card.format, path: note.path, tags }, settings),
+			temporary: tags.some((tag) => isTagUnder(tag, settings.temporaryTag)),
+		};
+	});
 }

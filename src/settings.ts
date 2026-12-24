@@ -1,8 +1,12 @@
+import type { DeckSettings, DeckSettingsMap } from './decks/deckRules';
 import { GradingButtons } from './scheduling/grading';
 import { DEFAULT_WEIGHTS, isUsableWeights } from './scheduling/weights';
 
 /** The range of target retention the settings offer. Outside it FSRS gives impractical intervals. */
 export const RETENTION_LIMITS = { min: 0.7, max: 0.97 };
+
+/** Where deck names come from. */
+export type DeckSource = 'tags' | 'folders' | 'both';
 
 /** Settings saved in the plugin's data.json. Later phases add to this. */
 export interface SpacedRecallSettings {
@@ -14,8 +18,14 @@ export interface SpacedRecallSettings {
 	answerCalloutTypes: string[];
 	/** Notes with this tag are whole-note cards: the title is the front, the body the back. */
 	noteCardTag: string;
+	/** Whether tags, folders or both put cards in decks. */
+	deckSource: DeckSource;
 	/** Tags under this prefix name decks: `#review/dbms` puts a card in the `dbms` deck. */
 	deckTagPrefix: string;
+	/** Cards or notes with this tag are only needed for a while. Each deck can leave them out. */
+	temporaryTag: string;
+	/** Settings of single decks. */
+	decks: DeckSettingsMap;
 	/** Write missing block IDs into notes automatically, once a note is no longer being edited. */
 	autoWriteIds: boolean;
 	/** FSRS weights: 34 for FSRS-7, or 21, 19 or 17 for older versions. */
@@ -35,7 +45,10 @@ export const DEFAULT_SETTINGS: SpacedRecallSettings = {
 	questionCalloutTypes: ['question'],
 	answerCalloutTypes: ['answer'],
 	noteCardTag: 'card',
+	deckSource: 'tags',
 	deckTagPrefix: 'review',
+	temporaryTag: 'sec',
+	decks: {},
 	autoWriteIds: true,
 	weights: DEFAULT_WEIGHTS,
 	desiredRetention: 0.9,
@@ -48,6 +61,33 @@ function isStringArray(value: unknown): value is string[] {
 	return Array.isArray(value) && value.every((v) => typeof v === 'string');
 }
 
+function isRetention(value: unknown): value is number {
+	return typeof value === 'number' && value >= RETENTION_LIMITS.min && value <= RETENTION_LIMITS.max;
+}
+
+function isDailyLimit(value: unknown): value is number {
+	return Number.isInteger(value) && (value as number) >= 0;
+}
+
+/** Reads saved deck settings, leaving out whatever is unusable. */
+function readDecks(saved: unknown): DeckSettingsMap {
+	const decks: DeckSettingsMap = {};
+	if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) return decks;
+	for (const [key, value] of Object.entries(saved)) {
+		if (value === null || typeof value !== 'object') continue;
+		const { active, includeTemporary, desiredRetention, newPerDay, reviewsPerDay, shuffleNew } = value as Record<string, unknown>;
+		const deck: DeckSettings = {};
+		if (typeof active === 'boolean') deck.active = active;
+		if (typeof includeTemporary === 'boolean') deck.includeTemporary = includeTemporary;
+		if (isRetention(desiredRetention)) deck.desiredRetention = desiredRetention;
+		if (isDailyLimit(newPerDay)) deck.newPerDay = newPerDay;
+		if (isDailyLimit(reviewsPerDay)) deck.reviewsPerDay = reviewsPerDay;
+		if (typeof shuffleNew === 'boolean') deck.shuffleNew = shuffleNew;
+		if (Object.keys(deck).length > 0) decks[key] = deck;
+	}
+	return decks;
+}
+
 /**
  * Merges saved data over the defaults. Unknown or malformed input falls back
  * to the defaults, so a corrupt data.json never stops the plugin loading.
@@ -58,6 +98,7 @@ export function mergeSettings(saved: unknown): SpacedRecallSettings {
 		questionCalloutTypes: [...DEFAULT_SETTINGS.questionCalloutTypes],
 		answerCalloutTypes: [...DEFAULT_SETTINGS.answerCalloutTypes],
 		weights: [...DEFAULT_SETTINGS.weights],
+		decks: {},
 	};
 	if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) return settings;
 	const s = saved as Record<string, unknown>;
@@ -65,12 +106,13 @@ export function mergeSettings(saved: unknown): SpacedRecallSettings {
 	if (isStringArray(s.questionCalloutTypes)) settings.questionCalloutTypes = [...s.questionCalloutTypes];
 	if (isStringArray(s.answerCalloutTypes)) settings.answerCalloutTypes = [...s.answerCalloutTypes];
 	if (typeof s.noteCardTag === 'string') settings.noteCardTag = s.noteCardTag;
+	if (s.deckSource === 'tags' || s.deckSource === 'folders' || s.deckSource === 'both') settings.deckSource = s.deckSource;
 	if (typeof s.deckTagPrefix === 'string') settings.deckTagPrefix = s.deckTagPrefix;
+	if (typeof s.temporaryTag === 'string') settings.temporaryTag = s.temporaryTag;
+	settings.decks = readDecks(s.decks);
 	if (typeof s.autoWriteIds === 'boolean') settings.autoWriteIds = s.autoWriteIds;
 	if (isUsableWeights(s.weights)) settings.weights = [...s.weights];
-	if (typeof s.desiredRetention === 'number' && s.desiredRetention >= RETENTION_LIMITS.min && s.desiredRetention <= RETENTION_LIMITS.max) {
-		settings.desiredRetention = s.desiredRetention;
-	}
+	if (isRetention(s.desiredRetention)) settings.desiredRetention = s.desiredRetention;
 	if (s.gradingButtons === 2 || s.gradingButtons === 4) settings.gradingButtons = s.gradingButtons;
 	if (typeof s.fuzzDueDates === 'boolean') settings.fuzzDueDates = s.fuzzDueDates;
 	if (typeof s.balanceLoad === 'boolean') settings.balanceLoad = s.balanceLoad;

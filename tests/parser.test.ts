@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { findCard, maskedLines, parseCards, parseInlineLine, parseNoteCard, splitLines } from '../src/cards/parser';
 
-const opts = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'] };
+const opts = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'], ownTags: ['review', 'card', 'sec'] };
 const parse = (text: string) => parseCards(text, opts);
 
 describe('inline cards', () => {
@@ -124,7 +124,7 @@ describe('inline cards', () => {
 	});
 
 	it('parseInlineLine returns null for plain text', () => {
-		expect(parseInlineLine('nothing here', 0)).toBeNull();
+		expect(parseInlineLine('nothing here', 0, [])).toBeNull();
 	});
 });
 
@@ -179,7 +179,7 @@ describe('callout cards', () => {
 	});
 
 	it('uses configured callout types', () => {
-		const custom = { questionCalloutTypes: ['faq', 'q'], answerCalloutTypes: ['a'] };
+		const custom = { questionCalloutTypes: ['faq', 'q'], answerCalloutTypes: ['a'], ownTags: [] };
 		expect(parseCards('> [!faq] Q\n\n> [!a]\n> A', custom)[0]).toMatchObject({ front: 'Q', back: 'A' });
 		expect(parseCards('> [!question] Q\n\n> [!answer]\n> A', custom)).toEqual([]);
 	});
@@ -235,14 +235,61 @@ describe('callout cards', () => {
 	});
 });
 
+describe('tags for the plugin on a card', () => {
+	const question = '> [!question] BCNF?';
+	const answer = '> [!answer]-\n> X is a superkey';
+
+	it.each([
+		['BCNF?;;X is a superkey #sec ^ab12cd', false],
+		['BCNF?;;X is a superkey ^ab12cd #sec', true],
+		['BCNF? #sec;;X is a superkey ^ab12cd', false],
+		[`${question} #sec\n\n${answer}\n\n^ab12cd`, false],
+		[`${question}\n\n${answer} #sec\n\n^ab12cd`, false],
+		[`${question}\n\n${answer}\n> #sec\n\n^ab12cd`, false],
+		[`${question}\n\n${answer} ^ab12cd #sec`, true],
+		[`${question}\n\n${answer}\n\n^ab12cd #sec`, true],
+		[`${question}\n\n${answer}\n\n#sec ^ab12cd`, true],
+	])('are read, but not shown: %j', (text, misplacedId) => {
+		expect(parse(text)).toHaveLength(1);
+		expect(parse(text)[0]).toMatchObject({ front: 'BCNF?', back: 'X is a superkey', blockId: 'ab12cd', tags: ['sec'], misplacedId });
+	});
+
+	it('do not count as an answer', () => {
+		for (const text of ['BCNF?;; #sec ^ab12cd', 'BCNF?;;#sec', `${question}\n\n> [!answer]- #sec`, `${question}\n\n> [!answer]-\n> #sec`]) {
+			expect(parse(text)[0]).toMatchObject({ front: 'BCNF?', back: '', emptyAnswer: true, tags: ['sec'] });
+		}
+	});
+
+	it('leave the tags of the user in place', () => {
+		expect(parse('#review/dbms BCNF? #hard;;X is a superkey #sec #tip')[0]).toMatchObject({
+			front: 'BCNF? #hard',
+			back: 'X is a superkey #tip',
+			tags: ['review/dbms', 'hard', 'sec', 'tip'],
+		});
+	});
+
+	it('are taken off the title of a question that has more lines', () => {
+		expect(parse(`${question} #sec\n> For any relation.\n\n${answer}`)[0]?.front).toBe('BCNF?\nFor any relation.');
+	});
+
+	it('do not make a question on their own', () => {
+		expect(parse('- #sec;;answer')).toEqual([]);
+	});
+});
+
 describe('whole-note cards', () => {
 	it('uses the title as the front and the body as the back', () => {
-		const card = parseNoteCard('---\ntags: [card]\n---\n\nBody text\n', 'B-trees', 'abc123');
+		const card = parseNoteCard('---\ntags: [card]\n---\n\nBody text\n', 'B-trees', 'abc123', []);
 		expect(card).toMatchObject({ format: 'note', front: 'B-trees', back: 'Body text', emptyAnswer: false, blockId: 'abc123', startLine: 3 });
 	});
 
 	it('marks an empty note as an empty answer', () => {
-		expect(parseNoteCard('---\na: 1\n---\n', 'T', null)).toMatchObject({ back: '', emptyAnswer: true, blockId: null });
+		expect(parseNoteCard('---\na: 1\n---\n', 'T', null, [])).toMatchObject({ back: '', emptyAnswer: true, blockId: null });
+	});
+
+	it('leaves the tags for the plugin out of the body', () => {
+		expect(parseNoteCard('#card/dbms #sec\n\nBody text', 'T', null, opts.ownTags).back).toBe('Body text');
+		expect(parseNoteCard('#card/dbms', 'T', null, opts.ownTags)).toMatchObject({ back: '', emptyAnswer: true });
 	});
 });
 
@@ -264,7 +311,7 @@ describe('findCard', () => {
 	});
 
 	it('reads a whole-note card again', () => {
-		const card = parseNoteCard('old', 'T', 'abc');
+		const card = parseNoteCard('old', 'T', 'abc', []);
 		expect(findCard('---\na: b\n---\nnew', card, opts)).toMatchObject({ format: 'note', back: 'new', startLine: 3, blockId: 'abc' });
 	});
 });

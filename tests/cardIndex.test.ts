@@ -3,23 +3,43 @@ import { CardIndex } from '../src/cards/cardIndex';
 import { indexNote, NoteInfo } from '../src/cards/noteCards';
 import { DEFAULT_SETTINGS } from '../src/settings';
 
-function note(path: string, text: string, tags: string[] = [], frontmatter: Record<string, unknown> | null = null) {
-	const info: NoteInfo = { path, title: path.replace(/\.md$/, ''), tags, frontmatter };
+/** Indexes a note. Tags in `text` are found the way Obsidian does; `frontTags` are the ones in its properties. */
+function note(path: string, text: string, frontTags: string[] = [], frontmatter: Record<string, unknown> | null = null) {
+	const inText = text.split('\n').flatMap((body, line) => [...body.matchAll(/(?:^|\s)(#[A-Za-z][\w/-]*)/g)].map((m) => ({ tag: m[1] ?? '', line })));
+	const tags = [...frontTags.map((tag) => ({ tag, line: null })), ...inText];
+	const info: NoteInfo = { path, title: path.replace(/\.md$/, ''), tags, frontmatter, editedAt: 5 };
 	return indexNote(text, info, DEFAULT_SETTINGS);
 }
 
 describe('indexNote', () => {
-	it('adds note tags to every card, normalized', () => {
-		const [card] = note('a.md', 'q #Extra;;a', ['#review/DBMS']);
-		expect(card?.allTags.sort()).toEqual(['extra', 'review/dbms']);
-		expect(card?.path).toBe('a.md');
+	const deckNames = (cards: ReturnType<typeof note>) => cards.map((c) => c.decks.map((d) => d.name));
+
+	it('ties each card to its note', () => {
+		expect(note('a.md', 'q;;a')[0]).toMatchObject({ front: 'q', path: 'a.md', editedAt: 5 });
+	});
+
+	it('puts every card in the decks of its note, and a tagged card in its own as well', () => {
+		const cards = note('a.md', '#review/dbms\n\nq;;a\nr;;b #review/os', ['review/viva']);
+		expect(deckNames(cards)).toEqual([['viva', 'dbms'], ['viva', 'dbms', 'os']]);
+	});
+
+	it('takes #sec on a card for that card, and anywhere else for the whole note', () => {
+		const temporary = (cards: ReturnType<typeof note>) => cards.map((c) => c.temporary);
+		expect(temporary(note('a.md', 'q;;a\nr;;b #sec\n> [!question] Q #sec\n\n> [!answer]-\n> A'))).toEqual([false, true, true]);
+		expect(temporary(note('a.md', '#sec\n\nq;;a\nr;;b'))).toEqual([true, true]);
+		expect(temporary(note('a.md', 'q;;a\nr;;b', ['sec']))).toEqual([true, true]);
+		expect(temporary(note('a.md', 'q;;a #section'))).toEqual([false]);
 	});
 
 	it('makes a whole-note card when the note has the card tag', () => {
-		const cards = note('Joins.md', '---\nsr-id: abc123\n---\nInner, outer.\n\nq;;a', ['#card', '#review/dbms'], { 'sr-id': 'abc123' });
+		const cards = note('Joins.md', '---\nsr-id: abc123\n---\nInner, outer.\n\nq;;a', ['#card/dbms', '#review/viva'], { 'sr-id': 'abc123' });
 		expect(cards.map((c) => c.format)).toEqual(['note', 'basic']);
 		expect(cards[0]).toMatchObject({ front: 'Joins', blockId: 'abc123' });
-		expect(cards[0]?.allTags).toContain('review/dbms');
+		expect(deckNames(cards)).toEqual([['dbms'], ['viva']]);
+	});
+
+	it('does not make the note a card because one of its cards has the card tag', () => {
+		expect(note('a.md', 'q;;a #card').map((c) => c.format)).toEqual(['basic']);
 	});
 
 	it('ignores an invalid note ID', () => {
@@ -86,6 +106,26 @@ describe('CardIndex', () => {
 		index.removeNote('orig.md');
 		expect(index.get('id1aaa')?.path).toBe('copy.md');
 		expect(index.stats().duplicateIds).toBe(0);
+	});
+
+	it('lists every side that can be reviewed with its card, leaving out copies and cards with no ID', () => {
+		const index = new CardIndex();
+		index.setNote('orig.md', note('orig.md', 'q;;a ^id1aaa\nr;;;s ^id2aaa\nno;;id'));
+		index.setNote('copy.md', note('copy.md', 'q;;a ^id1aaa'));
+		expect([...index.sides()].map(({ key, card }) => [key, card.path, card.front])).toEqual([
+			['id1aaa', 'orig.md', 'q'],
+			['id2aaa', 'orig.md', 'r'],
+			['id2aaa:rev', 'orig.md', 'r'],
+		]);
+	});
+
+	it('looks up the newest version of a card after its note changed or moved', () => {
+		const index = new CardIndex();
+		index.setNote('a.md', note('a.md', 'x;;y ^id1aaa\nq;;a ^id1aaa'));
+		index.setNote('a.md', note('a.md', 'q;;edited ^id1aaa'));
+		index.renameNote('a.md', 'b.md');
+		expect(index.get('id1aaa')).toBe(index.cardsIn('b.md')[0]);
+		expect(index.get('id1aaa')).toMatchObject({ path: 'b.md', back: 'edited' });
 	});
 
 	it('flags a second card with the same ID in one note', () => {

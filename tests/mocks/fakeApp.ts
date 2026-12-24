@@ -23,11 +23,11 @@ class Events {
 }
 
 interface FakeCache {
-	tags?: { tag: string }[];
+	tags: { tag: string; position: { start: { line: number } } }[];
 	frontmatter?: Record<string, unknown>;
 }
 
-/** Reads `tags:` and simple `key: value` lines from front matter, plus inline #tags. */
+/** Reads `tags:` and simple `key: value` lines from front matter, plus inline #tags with their lines. */
 function fakeParse(text: string): FakeCache {
 	const cache: FakeCache = { tags: [] };
 	const fm = /^---\n([\s\S]*?)\n---/.exec(text);
@@ -40,7 +40,9 @@ function fakeParse(text: string): FakeCache {
 			cache.frontmatter[m[1]] = m[1] === 'tags' ? value.replace(/[[\]]/g, '').split(',').map((t) => t.trim()).filter(Boolean) : value;
 		}
 	}
-	for (const m of text.matchAll(/(?:^|\s)(#[A-Za-z][\w/-]*)/g)) if (m[1]) cache.tags?.push({ tag: m[1] });
+	text.split('\n').forEach((body, line) => {
+		for (const m of body.matchAll(/(?:^|\s)(#[A-Za-z][\w/-]*)/g)) if (m[1]) cache.tags.push({ tag: m[1], position: { start: { line } } });
+	});
 	return cache;
 }
 
@@ -81,6 +83,7 @@ export class FakeApp {
 	workspace = {
 		on: (name: string, fn: Handler) => this.workspaceEvents.on(name, fn),
 		onLayoutReady: (fn: () => void) => fn(),
+		getLeavesOfType: () => [],
 		getActiveFile: () => (this.activePath ? (this.files.get(this.activePath)?.file ?? null) : null),
 	};
 

@@ -2,8 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { assignBlockIds, cardSides, parseSideKey, randomBlockId, sideKey, uniqueBlockId } from '../src/cards/blockIds';
 import { parseCards } from '../src/cards/parser';
 
-const opts = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'] };
-
+const opts = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'], ownTags: ['review', 'card', 'sec'] };
 
 function assign(text: string, taken: string[] = []) {
 	// Drive the real random generator with a fixed stream so IDs are predictable.
@@ -121,5 +120,33 @@ describe('assignBlockIds', () => {
 		const text = '```\nfor(;;){}\n```';
 		expect(assign(text).text).toBe(text);
 	});
+});
 
+describe('assignBlockIds and tags', () => {
+	const callouts = (question: string, answer: string, below = '') => `> [!question] ${question}\n\n> [!answer]-\n> ${answer}${below}`;
+
+	it('writes a new ID after the tags on a card', () => {
+		const result = assign('q;;a #sec');
+		expect(result.text).toBe(`q;;a #sec ^${result.assigned[0]?.id}`);
+	});
+
+	it.each([
+		['a line', 'q;;a ^abc123 #sec', 'q;;a #sec ^abc123'],
+		['an unanswered line', 'q;; ^abc123 #sec', 'q;; #sec ^abc123'],
+		['the last line of a callout', callouts('Q', 'A ^abc123 #sec'), callouts('Q', 'A #sec ^abc123')],
+		['an ID line, whose tags go to the question', callouts('Q', 'A', '\n\n^abc123 #sec\n\ntext'), callouts('Q #sec', 'A', '\n\n^abc123\n\ntext')],
+		['an ID line with tags in front', callouts('Q', 'A', '\n\n#review/x #sec ^abc123'), callouts('Q #review/x #sec', 'A', '\n\n^abc123')],
+	])('puts an ID with tags typed beside it last again: %s', (_where, before, after) => {
+		const result = assign(before);
+		expect(result).toEqual({ text: after, assigned: [] });
+		const [old, now] = [before, after].map((text) => parseCards(text, opts)[0]);
+		expect(now).toEqual({ ...old, misplacedId: false });
+		expect(assign(after).text).toBe(after);
+	});
+
+	it('replaces a copied ID that has tags beside it', () => {
+		const result = assign('q;;a ^other1 #sec', ['other1']);
+		expect(result.text).toBe(`q;;a #sec ^${result.assigned[0]?.id}`);
+		expect(result.assigned[0]?.replaced).toBe('other1');
+	});
 });

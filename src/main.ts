@@ -1,6 +1,7 @@
 import { Plugin } from 'obsidian';
 import { CardIndex } from './cards/cardIndex';
 import { registerCommands } from './commands';
+import { cardsInDecks } from './decks/deckCards';
 import { VaultIndexer } from './indexing/vaultIndexer';
 import { ReviewScheduler } from './scheduling/reviewScheduler';
 import { mergeSettings, SpacedRecallSettings } from './settings';
@@ -28,7 +29,8 @@ export default class SpacedRecallPlugin extends Plugin {
 	async onload(): Promise<void> {
 		await this.loadSettings();
 
-		this.indexer = this.addChild(new VaultIndexer(this.app, new CardIndex(), () => this.settings));
+		const index = new CardIndex();
+		this.indexer = this.addChild(new VaultIndexer(this.app, index, () => this.settings));
 
 		const deviceId = getDeviceId(
 			(key) => this.app.loadLocalStorage(key) as unknown,
@@ -36,11 +38,7 @@ export default class SpacedRecallPlugin extends Plugin {
 		);
 		const pluginDir = this.manifest.dir ?? `${this.app.vault.configDir}/plugins/${this.manifest.id}`;
 		this.reviews = new ReviewStore(this.app.vault.adapter, pluginDir, deviceId);
-		this.scheduler = new ReviewScheduler(
-			this.reviews,
-			() => this.settings,
-			() => this.indexer.index.sideKeys(),
-		);
+		this.scheduler = new ReviewScheduler(this.reviews, () => this.settings, cardsInDecks(index, () => this.settings));
 		await this.scheduler.configure();
 		this.whenReady = new Promise((resolve) => {
 			this.app.workspace.onLayoutReady(() => {
@@ -67,6 +65,23 @@ export default class SpacedRecallPlugin extends Plugin {
 	async saveSettings(): Promise<void> {
 		await this.saveData(this.settings);
 		await this.scheduler.configure();
+		this.updateReviewPanes();
+	}
+
+	/** A sync tool brought in settings that were changed on another device. */
+	async onExternalSettingsChange(): Promise<void> {
+		Object.assign(this.settings, mergeSettings(await this.loadData()));
+		await this.scheduler.configure();
+		await this.indexer.whenIndexed;
+		await this.indexer.indexAll();
+		this.updateReviewPanes();
+	}
+
+	/** Shows changed settings in the review panes that are open. */
+	private updateReviewPanes(): void {
+		for (const { view } of this.app.workspace.getLeavesOfType(REVIEW_VIEW_TYPE)) {
+			if (view instanceof ReviewView) view.catchUp(true);
+		}
 	}
 
 	private async loadReviews(): Promise<void> {

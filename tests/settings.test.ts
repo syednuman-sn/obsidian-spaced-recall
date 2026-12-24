@@ -60,3 +60,24 @@ describe('mergeSettings scheduling checks', () => {
 		expect(DEFAULT_SETTINGS.weights).toHaveLength(34);
 	});
 });
+
+describe('mergeSettings deck checks', () => {
+	it('keeps valid deck settings', () => {
+		const dbms = { active: false, includeTemporary: false, desiredRetention: 0.85, newPerDay: 0, reviewsPerDay: 50, shuffleNew: true };
+		const saved = { deckSource: 'both', temporaryTag: 'exam', decks: { dbms } };
+		expect(mergeSettings(saved)).toMatchObject(saved);
+	});
+
+	it('drops only what is unusable', () => {
+		const dbms = { active: 'no', newPerDay: -1, reviewsPerDay: 2.5, desiredRetention: 90, shuffleNew: true };
+		const s = mergeSettings({ deckSource: 'dataview', temporaryTag: 4, decks: { dbms, os: null, cn: [] } });
+		expect(s).toMatchObject({ deckSource: 'tags', temporaryTag: 'sec' });
+		expect(s.decks).toEqual({ dbms: { shuffleNew: true } });
+		expect(mergeSettings({ decks: [1] }).decks).toEqual({});
+	});
+
+	it('does not share the default decks', () => {
+		mergeSettings(null).decks.dbms = { active: false };
+		expect(DEFAULT_SETTINGS.decks).toEqual({});
+	});
+});

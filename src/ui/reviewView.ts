@@ -1,4 +1,5 @@
 import { Component, ItemView, MarkdownRenderer, Notice, Scope, setIcon, WorkspaceLeaf } from 'obsidian';
+import { NO_DECK } from '../cards/decks';
 import { parserOptions } from '../cards/noteCards';
 import { findCard } from '../cards/parser';
 import type SpacedRecallPlugin from '../main';
@@ -6,9 +7,13 @@ import { cardContext, CardContext } from '../review/cardContext';
 import { cardText } from '../review/cardText';
 import { intervalLabel } from '../review/intervalLabel';
 import { keyAction, ReviewAction } from '../review/keys';
+import type { ReviewScope } from '../review/scope';
 import { ReviewSession, SessionCard } from '../review/session';
+import { countsText } from '../review/sessionText';
 import type { CardPhase } from '../scheduling/cardScheduler';
+import { renderDone } from './doneScreen';
 import { openCard } from './openCard';
+import { ReviewToolbar } from './reviewToolbar';
 
 export const REVIEW_VIEW_TYPE = 'spaced-recall-review';
 export const REVIEW_ICON = 'brain';
@@ -42,15 +47,18 @@ export class ReviewView extends ItemView {
 	private readonly session: ReviewSession;
 	private ready = false;
 	private contextShown = false;
-	/** Owns what the Markdown renderer adds, such as embeds, until the next render. */
+	/** True once a review was saved since the pane was opened. */
+	private hasReviewed = false;
+	/** Owns what is on screen, such as embeds in a card, until the next render. */
 	private rendered: Component | null = null;
+	private toolbar: ReviewToolbar | null = null;
 
 	constructor(
 		leaf: WorkspaceLeaf,
 		private readonly plugin: SpacedRecallPlugin,
 	) {
 		super(leaf);
-		this.session = new ReviewSession(plugin.indexer.index, plugin.scheduler);
+		this.session = new ReviewSession(plugin.indexer.index, plugin.scheduler, () => plugin.settings);
 		this.scope = new Scope(this.app.scope);
 		this.scope.register(null, null, (evt) => this.onKey(evt));
 	}
@@ -84,15 +92,15 @@ export class ReviewView extends ItemView {
 
 	async onClose(): Promise<void> {
 		// Saves replaying the logs at the next start.
-		if (this.session.reviewed > 0) await this.plugin.reviews.saveCache();
+		if (this.hasReviewed) await this.plugin.reviews.saveCache();
 	}
 
 	private async start(): Promise<void> {
 		await this.plugin.whenReady;
 		await this.plugin.refreshReviews();
 		await this.plugin.indexer.writePendingIds();
-		this.session.advance();
 		this.ready = true;
+		this.session.start();
 		this.render();
 	}
 
@@ -103,21 +111,24 @@ export class ReviewView extends ItemView {
 		this.catchUp();
 	}
 
-	private catchUp(): void {
+	/** Takes in changed notes, and changed settings if `redraw` is true, since those can change any part of the pane. */
+	catchUp(redraw = false): void {
 		if (!this.ready) return;
 		const key = this.session.current?.key;
 		const changed = this.session.refresh();
 		if (this.session.current?.key !== key) this.contextShown = false;
 		// With no card, the counts and times on screen can be out of date too.
-		if (changed || !this.session.current) this.render();
+		if (redraw || changed || !this.session.current) this.render();
+		else this.toolbar?.setCounts(countsText(this.session.counts()));
 	}
 
 	private onKey(evt: KeyboardEvent): false | undefined {
-		if (!this.ready || !this.session.current) return undefined;
+		if (!this.ready) return undefined;
 		// Leave Enter and Space to a button reached with Tab.
 		const onButton = evt.targetNode?.instanceOf(HTMLButtonElement) ?? false;
 		if (onButton && (evt.key === 'Enter' || evt.key === ' ')) return undefined;
-		const action = keyAction(evt, { revealed: this.session.revealed, buttons: this.plugin.settings.gradingButtons });
+		const { current, revealed } = this.session;
+		const action = keyAction(evt, { asking: current !== null, revealed, buttons: this.plugin.settings.gradingButtons });
 		if (!action) return undefined;
 		void this.act(action);
 		return false;
@@ -125,8 +136,13 @@ export class ReviewView extends ItemView {
 
 	private async act(action: ReviewAction): Promise<void> {
 		const { current } = this.session;
-		if (!current) return;
 		switch (action.type) {
+			case 'deck':
+				this.toolbar?.showDecks();
+				break;
+			case 'filter':
+				this.toolbar?.showFilters();
+				break;
 			case 'reveal':
 				this.session.reveal();
 				this.render();
@@ -136,7 +152,7 @@ export class ReviewView extends ItemView {
 				this.render();
 				break;
 			case 'edit':
-				await openCard(this.app, current.card, this.plugin.settings);
+				if (current) await openCard(this.app, current.card, this.plugin.settings);
 				break;
 			case 'grade':
 				await this.grade(action);
@@ -152,17 +168,36 @@ export class ReviewView extends ItemView {
 			new Notice('Could not save this review. Try again.');
 			return;
 		}
+		this.hasReviewed = true;
+		this.showNext();
+	}
+
+	private choose(scope: ReviewScope): void {
+		this.session.start(scope);
+		this.showNext();
+	}
+
+	private showNext(): void {
 		this.contextShown = false;
 		this.render();
 	}
 
 	private render(): void {
 		if (this.rendered) this.removeChild(this.rendered);
-		this.rendered = this.addChild(new Component());
+		const rendered = this.addChild(new Component());
+		this.rendered = rendered;
 		this.contentEl.empty();
 		const { current } = this.session;
-		if (current) this.renderCard(current);
-		else this.renderDone();
+		this.toolbar = rendered.addChild(new ReviewToolbar(this.contentEl, this.plugin, this.session.scope, (scope) => this.choose(scope)));
+		if (current) {
+			this.toolbar.setCounts(countsText(this.session.counts()));
+			this.renderCard(current);
+		} else {
+			renderDone(this.contentEl, rendered, this.plugin, this.session, () => {
+				this.session.continueEarly();
+				this.showNext();
+			});
+		}
 	}
 
 	private renderCard(current: SessionCard): void {
@@ -171,10 +206,9 @@ export class ReviewView extends ItemView {
 
 		const header = this.contentEl.createDiv({ cls: 'spaced-recall-header' });
 		header.createSpan({ cls: 'spaced-recall-phase', text: PHASE_LABELS[current.phase] });
+		for (const { name } of card.decks) if (name !== NO_DECK) header.createSpan({ text: name });
+		if (card.temporary) header.createSpan({ text: `#${this.plugin.settings.temporaryTag}` });
 		if (card.format === 'reversed') header.createSpan({ text: side === 'reverse' ? 'Back to front' : 'Front to back' });
-		const counts = this.session.counts();
-		const learning = counts.learning > 0 ? `, ${counts.learning} learning` : '';
-		header.createSpan({ cls: 'spaced-recall-counts', text: `${counts.due} due, ${counts.new} new${learning}` });
 
 		const body = this.contentEl.createDiv({ cls: 'spaced-recall-body' });
 		if (this.contextShown) void this.renderContext(body.createDiv({ cls: 'spaced-recall-context' }), current);
@@ -244,32 +278,6 @@ export class ReviewView extends ItemView {
 		if (context.before) this.renderMarkdown(context.before, el.createDiv(), card.path);
 		if (context.before || context.after) el.createDiv({ cls: 'spaced-recall-here', text: 'This card' });
 		if (context.after) this.renderMarkdown(context.after, el.createDiv(), card.path);
-	}
-
-	private renderDone(): void {
-		const { reviewed } = this.session;
-		const el = this.contentEl.createDiv({ cls: 'spaced-recall-done' });
-		el.createEl('h3', { text: reviewed > 0 ? 'All done for now' : 'Nothing to review' });
-		if (reviewed > 0) el.createEl('p', { text: `You did ${reviewed} review${reviewed === 1 ? '' : 's'}.` });
-
-		const next = this.session.nextDueAt();
-		if (next !== null) {
-			const days = (next - Date.now()) / 86_400_000;
-			el.createEl('p', { text: `The next card you are learning comes back in ${intervalLabel(days)}.` });
-		}
-
-		const stats = this.plugin.indexer.index.stats();
-		const needId = stats.missingIds + stats.duplicateIds;
-		if (needId === 0) {
-			if (stats.cards === 0) el.createEl('p', { text: 'Write a card in any note, such as "question;;answer".' });
-			return;
-		}
-		el.createEl('p', { text: needId === 1 ? '1 card needs an ID before you can review it.' : `${needId} cards need an ID before you can review them.` });
-		const button = el.createEl('button', { cls: 'mod-cta', text: 'Add card IDs' });
-		this.rendered?.registerDomEvent(button, 'click', () => {
-			button.disabled = true;
-			void this.plugin.indexer.writeIdsEverywhere();
-		});
 	}
 
 	/** Obsidian follows links only in its own views. */

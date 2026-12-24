@@ -18,7 +18,8 @@ export interface IndexStats {
  */
 export class CardIndex {
 	private byPath = new Map<string, IndexedCard[]>();
-	private owner = new Map<string, string>();
+	/** The card that owns each block ID. */
+	private owners = new Map<string, IndexedCard>();
 
 	setNote(path: string, cards: IndexedCard[]): void {
 		// Keep the IDs this note still has, so re-indexing a note never hands
@@ -26,8 +27,9 @@ export class CardIndex {
 		const keep = new Set(cards.map((c) => c.blockId).filter((id): id is string => id !== null));
 		this.release(path, keep);
 		this.byPath.set(path, cards);
-		for (const card of cards) {
-			if (card.blockId && !this.owner.has(card.blockId)) this.owner.set(card.blockId, path);
+		// Backwards, so that the first of two cards with the same ID gets it.
+		for (const card of [...cards].reverse()) {
+			if (card.blockId && !this.isTakenElsewhere(card.blockId, path)) this.owners.set(card.blockId, card);
 		}
 	}
 
@@ -40,33 +42,33 @@ export class CardIndex {
 		const cards = this.byPath.get(oldPath);
 		if (!cards) return;
 		this.byPath.delete(oldPath);
-		this.byPath.set(
-			newPath,
-			cards.map((c) => ({ ...c, path: newPath })),
-		);
-		for (const [id, owner] of this.owner) if (owner === oldPath) this.owner.set(id, newPath);
+		const moved = cards.map((card) => {
+			const copy = { ...card, path: newPath };
+			if (card.blockId && this.owners.get(card.blockId) === card) this.owners.set(card.blockId, copy);
+			return copy;
+		});
+		this.byPath.set(newPath, moved);
 	}
 
 	clear(): void {
 		this.byPath.clear();
-		this.owner.clear();
+		this.owners.clear();
 	}
 
 	/** True when a note other than `path` owns `id`. */
 	isTakenElsewhere(id: string, path: string): boolean {
-		const owner = this.owner.get(id);
-		return owner !== undefined && owner !== path;
+		const owner = this.owners.get(id);
+		return owner !== undefined && owner.path !== path;
 	}
 
 	/** Any ID that exists anywhere in the index, for generating new ones. */
 	hasId(id: string): boolean {
-		return this.owner.has(id);
+		return this.owners.has(id);
 	}
 
 	/** The card that owns `blockId`. */
 	get(blockId: string): IndexedCard | undefined {
-		const path = this.owner.get(blockId);
-		return path === undefined ? undefined : this.byPath.get(path)?.find((c) => c.blockId === blockId);
+		return this.owners.get(blockId);
 	}
 
 	cardsIn(path: string): IndexedCard[] {
@@ -81,25 +83,17 @@ export class CardIndex {
 		for (const cards of this.byPath.values()) yield* cards;
 	}
 
-	/** Keys of every card side that can be scheduled: cards with their own ID, not copies. */
-	*sideKeys(): IterableIterator<string> {
-		for (const [path, cards] of this.byPath) {
-			const seen = new Set<string>();
-			for (const card of cards) {
-				if (!card.blockId || seen.has(card.blockId) || this.owner.get(card.blockId) !== path) continue;
-				seen.add(card.blockId);
-				for (const side of cardSides(card)) yield side.key;
-			}
+	/** Every card side that can be scheduled. Copies and cards with no ID cannot, until they get an ID of their own. */
+	*sides(): IterableIterator<{ key: string; card: IndexedCard }> {
+		for (const card of this.allCards()) {
+			if (this.needsId(card)) continue;
+			for (const { key } of cardSides(card)) yield { key, card };
 		}
 	}
 
 	/** Cards that need an ID written: none yet, or a copy of another card's ID. */
 	needsId(card: IndexedCard): boolean {
-		if (!card.blockId) return true;
-		if (this.owner.get(card.blockId) !== card.path) return true;
-		// A second card with the same ID inside the owning note is a copy too.
-		const first = this.byPath.get(card.path)?.find((c) => c.blockId === card.blockId);
-		return first !== card;
+		return !card.blockId || this.owners.get(card.blockId) !== card;
 	}
 
 	stats(): IndexStats {
@@ -116,19 +110,18 @@ export class CardIndex {
 
 	/** Drops `path`'s claims (except `keep`) and hands each freed ID to another note that has it. */
 	private release(path: string, keep: Set<string> = new Set()): void {
-		const freed: string[] = [];
+		const freed = new Set<string>();
 		for (const card of this.byPath.get(path) ?? []) {
-			if (card.blockId && !keep.has(card.blockId) && this.owner.get(card.blockId) === path) {
-				this.owner.delete(card.blockId);
-				freed.push(card.blockId);
+			if (card.blockId && !keep.has(card.blockId) && this.owners.get(card.blockId) === card) {
+				this.owners.delete(card.blockId);
+				freed.add(card.blockId);
 			}
 		}
-		for (const id of freed) {
-			for (const [other, cards] of this.byPath) {
-				if (other !== path && cards.some((c) => c.blockId === id)) {
-					this.owner.set(id, other);
-					break;
-				}
+		if (freed.size === 0) return;
+		for (const [other, cards] of this.byPath) {
+			if (other === path) continue;
+			for (const card of cards) {
+				if (card.blockId && freed.delete(card.blockId)) this.owners.set(card.blockId, card);
 			}
 		}
 	}

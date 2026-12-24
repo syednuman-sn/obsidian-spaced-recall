@@ -14,9 +14,18 @@ async function setup(opts: { settings?: Partial<SpacedRecallSettings>; keys?: st
 	const store = new ReviewStore(opts.adapter ?? new MemoryAdapter(), 'p', opts.device ?? 'dev', () => time.now);
 	await store.load();
 	const keys = opts.keys ?? ['abc'];
-	const scheduler = new ReviewScheduler(store, () => settings, () => keys, () => time.now);
+	/** Keys of the cards that no deck lets through. */
+	const paused = new Set<string>();
+	/** Target retention of cards whose deck has its own. */
+	const retention = new Map<string, number>();
+	const cards = {
+		keys: () => keys,
+		isPaused: (key: string) => paused.has(key),
+		retention: (key: string) => retention.get(key) ?? settings.desiredRetention,
+	};
+	const scheduler = new ReviewScheduler(store, () => settings, cards, () => time.now);
 	await scheduler.configure();
-	return { time, settings, store, scheduler, keys };
+	return { time, settings, store, scheduler, keys, paused, retention };
 }
 
 describe('ReviewScheduler.options', () => {
@@ -102,11 +111,12 @@ describe('load balancing', () => {
 		expect(Math.max(...(await spread(false)))).toBeGreaterThan(Math.max(...balanced));
 	});
 
-	it('ignores cards that are suspended or no longer in the vault', async () => {
-		const { scheduler, store, keys, time } = await setup({ keys: ['a', 'gone', 'paused'] });
+	it('ignores cards that are suspended, paused or no longer in the vault', async () => {
+		const { scheduler, store, keys, paused, time } = await setup({ keys: ['a', 'gone', 'suspended', 'paused'] });
 		for (const key of keys) await scheduler.grade(key, 3);
 		time.now = scheduler.get('a').dueAt ?? 0;
-		await store.record({ type: 'suspend', card: 'paused' });
+		await store.record({ type: 'suspend', card: 'suspended' });
+		paused.add('paused');
 		keys.splice(1, 1);
 		expect([...scheduler.dueCounts().values()]).toEqual([1]);
 	});
@@ -123,16 +133,49 @@ describe('ReviewScheduler settings', () => {
 	});
 });
 
+describe('ReviewScheduler retention', () => {
+	const settings = { fuzzDueDates: false, decks: { dbms: { desiredRetention: 0.8 } } };
+
+	it('schedules each card for the target retention of its own deck', async () => {
+		const { scheduler, retention, time } = await setup({ settings });
+		retention.set('dbms', 0.8);
+		time.now = Math.max((await scheduler.grade('abc', 3)).dueAt ?? 0, (await scheduler.grade('dbms', 3)).dueAt ?? 0);
+		expect(scheduler.options('dbms')[2]?.dueAt).toBeGreaterThan(scheduler.options('abc')[2]?.dueAt ?? Infinity);
+		await scheduler.grade('abc', 3);
+		await scheduler.grade('dbms', 3);
+		expect(scheduler.get('dbms').intervalDays).toBeGreaterThan(scheduler.get('abc').intervalDays);
+	});
+
+	it('moves the due date at once when a card changes decks', async () => {
+		const { scheduler, retention, time } = await setup({ settings });
+		time.now = (await scheduler.grade('abc', 3)).dueAt ?? 0;
+		const before = (await scheduler.grade('abc', 3)).intervalDays;
+		retention.set('abc', 0.8);
+		expect(scheduler.get('abc').intervalDays).toBeGreaterThan(before);
+	});
+
+	it('goes on with the general one until changed deck settings are applied', async () => {
+		const { scheduler, retention, settings: current } = await setup({ settings: { fuzzDueDates: false } });
+		const general = await scheduler.grade('abc', 4);
+		current.decks = { dbms: { desiredRetention: 0.8 } };
+		retention.set('abc', 0.8);
+		expect(scheduler.get('abc')).toEqual(general);
+		await scheduler.configure();
+		expect(scheduler.get('abc').intervalDays).toBeGreaterThan(general.intervalDays);
+	});
+});
+
 describe('ReviewScheduler.summary', () => {
-	it('counts new, due, later and suspended cards', async () => {
-		const { scheduler, store, time } = await setup({ keys: ['new', 'due', 'later', 'paused'] });
+	it('counts new, due, later, paused and suspended cards', async () => {
+		const { scheduler, store, paused, time } = await setup({ keys: ['new', 'due', 'later', 'paused', 'suspended', 'both'] });
 		await scheduler.grade('due', 3);
-		await scheduler.grade('paused', 3);
-		await store.record({ type: 'suspend', card: 'paused' });
+		await scheduler.grade('suspended', 3);
+		for (const card of ['suspended', 'both']) await store.record({ type: 'suspend', card });
+		for (const card of ['paused', 'both']) paused.add(card);
 		// Due at some time later today still counts as due today.
 		time.now = new Date(scheduler.get('due').dueAt ?? 0).setHours(0, 0, 0, 0);
 		await scheduler.grade('later', 3);
-		expect(scheduler.summary()).toEqual({ new: 1, due: 1, later: 1, suspended: 1 });
+		expect(scheduler.summary()).toEqual({ new: 1, due: 1, later: 1, paused: 1, suspended: 2 });
 	});
 
 	it('does not call a learning card due before its step is over', async () => {

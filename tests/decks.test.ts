@@ -1,32 +1,73 @@
 import { describe, expect, it } from 'vitest';
-import { decksFromTags, folderOf, isInDeck, normalizeTag } from '../src/cards/decks';
+import { deckRef, decksFromTags, decksOf, folderOf, isTagUnder, NO_DECK, normalizeTag } from '../src/cards/decks';
+import { DEFAULT_SETTINGS } from '../src/settings';
 
-describe('decks', () => {
-	it('normalizes tags', () => {
+describe('tags', () => {
+	it('are compared without # and case', () => {
 		expect(normalizeTag('#Review/DBMS')).toBe('review/dbms');
 	});
 
-	it('maps tags under the prefix to deck paths', () => {
-		expect(decksFromTags(['#review/dbms', 'review/os/threads', '#other', 'reviewer'], 'review')).toEqual(['dbms', 'os/threads']);
+	it('count as under a name when they are that tag or nested in it', () => {
+		expect(['#card', 'Card/dbms', 'card/dbms/joins'].every((tag) => isTagUnder(tag, '#card'))).toBe(true);
+		expect(['cards', 'dbms/card', 'car'].some((tag) => isTagUnder(tag, 'card'))).toBe(false);
 	});
 
-	it('maps the bare prefix to the root deck', () => {
-		expect(decksFromTags(['#review'], '#review')).toEqual(['']);
+	it('are never under an empty name, so clearing a tag setting turns it off', () => {
+		expect(isTagUnder('card', '')).toBe(false);
+		expect(isTagUnder('', '')).toBe(false);
+	});
+});
+
+describe('deck names', () => {
+	it('come from tags under the prefix, as they are written', () => {
+		expect(decksFromTags(['#review/DBMS', 'Review/os/threads', '#other', 'reviewer/x'], '#review')).toEqual(['DBMS', 'os/threads']);
 	});
 
-	it('returns nothing for an empty prefix', () => {
+	it('are not given by the prefix on its own', () => {
+		expect(decksFromTags(['#review', 'review/'], 'review')).toEqual([]);
 		expect(decksFromTags(['#review/dbms'], '')).toEqual([]);
 	});
 
-	it('matches sub-decks', () => {
-		expect(isInDeck('dbms/joins', 'dbms')).toBe(true);
-		expect(isInDeck('dbms', 'dbms')).toBe(true);
-		expect(isInDeck('dbmsx', 'dbms')).toBe(false);
-		expect(isInDeck('os', '')).toBe(true);
+	it('lead to keys for the deck and every deck above it, nearest first', () => {
+		expect(deckRef('Uni/DBMS/Joins')).toEqual({ name: 'Uni/DBMS/Joins', keys: ['uni/dbms/joins', 'uni/dbms', 'uni'] });
+		expect(deckRef(NO_DECK)).toEqual({ name: '', keys: [''] });
 	});
 
-	it('finds a note folder', () => {
+	it('can be a folder', () => {
 		expect(folderOf('a/b/c.md')).toBe('a/b');
 		expect(folderOf('c.md')).toBe('');
+	});
+});
+
+describe('decksOf', () => {
+	const names = (format: 'basic' | 'note', tags: string[], over: Partial<typeof DEFAULT_SETTINGS> = {}, path = 'Uni/DBMS/a.md') =>
+		decksOf({ format, tags, path }, { ...DEFAULT_SETTINGS, ...over }).map((d) => d.name);
+
+	it('puts flashcards in decks by #review tags and whole notes by #card tags', () => {
+		const tags = ['card/dbms', 'review/viva'];
+		expect(names('note', tags)).toEqual(['dbms']);
+		expect(names('basic', tags)).toEqual(['viva']);
+	});
+
+	it('uses the other kind of tag when a note has only that one', () => {
+		expect(names('basic', ['card/dbms'])).toEqual(['dbms']);
+		expect(names('note', ['card', 'review/dbms'])).toEqual(['dbms']);
+	});
+
+	it('gives a card with no named deck the group for those', () => {
+		expect(names('basic', [])).toEqual([NO_DECK]);
+		expect(names('basic', ['review', 'hard'])).toEqual([NO_DECK]);
+	});
+
+	it('keeps every separate deck, but not one above another', () => {
+		expect(names('basic', ['review/dbms', 'review/os', 'review/dbms/joins'])).toEqual(['os', 'dbms/joins']);
+		expect(names('basic', ['review/DBMS', 'review/dbms'])).toEqual(['DBMS']);
+	});
+
+	it('uses folders instead of tags, or as well, when asked to', () => {
+		expect(names('basic', ['review/os'], { deckSource: 'folders' })).toEqual(['Uni/DBMS']);
+		expect(names('basic', ['review/os'], { deckSource: 'both' })).toEqual(['os', 'Uni/DBMS']);
+		expect(names('basic', ['review/os'], { deckSource: 'folders' }, 'a.md')).toEqual([NO_DECK]);
+		expect(names('basic', ['review/os'], { deckSource: 'both' }, 'a.md')).toEqual(['os']);
 	});
 });

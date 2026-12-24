@@ -57,9 +57,9 @@ describe('plugin lifecycle', () => {
 		app.addNote('a.md', 'q;;a ^one\nr;;;s ^two\nno id;;x');
 		app.addNote('copy.md', 'q;;a ^one', 1);
 		const { plugin } = await loaded(app);
-		expect(plugin.scheduler.summary()).toEqual({ new: 3, due: 0, later: 0, suspended: 0 });
+		expect(plugin.scheduler.summary()).toEqual({ new: 3, due: 0, later: 0, paused: 0, suspended: 0 });
 		await plugin.scheduler.grade('two:rev', 3);
-		expect(plugin.scheduler.summary()).toEqual({ new: 2, due: 0, later: 1, suspended: 0 });
+		expect(plugin.scheduler.summary()).toEqual({ new: 2, due: 0, later: 1, paused: 0, suspended: 0 });
 	});
 
 	it('applies changed scheduling settings when they are saved', async () => {
@@ -70,5 +70,27 @@ describe('plugin lifecycle', () => {
 		plugin.settings.desiredRetention = 0.75;
 		await plugin.saveSettings();
 		expect(plugin.scheduler.options('x')[2]?.dueAt).toBeGreaterThan(before + 86_400_000);
+	});
+
+	it('pauses the cards of a deck that is turned off', async () => {
+		const app = new FakeApp();
+		app.addNote('a.md', 'q;;a #review/dbms ^one\nr;;s ^two');
+		const { plugin } = await loaded(app);
+		plugin.settings.decks = { dbms: { active: false } };
+		await plugin.saveSettings();
+		expect(plugin.scheduler.summary()).toMatchObject({ new: 1, paused: 1 });
+	});
+
+	it('takes over settings that were changed on another device', async () => {
+		const app = new FakeApp();
+		app.addNote('Uni/a.md', 'q;;a ^one');
+		const { plugin } = await loaded(app);
+		const { settings } = plugin;
+		await plugin.saveData({ deckSource: 'folders', decks: { uni: { active: false } } });
+		await plugin.onExternalSettingsChange();
+		expect(plugin.indexer.index.get('one')?.decks.map((deck) => deck.name)).toEqual(['Uni']);
+		expect(plugin.scheduler.summary()).toMatchObject({ new: 0, paused: 1 });
+		// The settings screen may be open, and holds on to this object.
+		expect(plugin.settings).toBe(settings);
 	});
 });

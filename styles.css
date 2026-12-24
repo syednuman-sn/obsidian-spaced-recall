@@ -12,11 +12,38 @@
 	margin-inline: auto;
 }
 
+.spaced-recall-toolbar,
 .spaced-recall-header {
 	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
 	gap: var(--size-4-3);
 	color: var(--text-muted);
 	font-size: var(--font-ui-small);
+}
+
+.spaced-recall-toolbar button {
+	gap: var(--size-2-3);
+	height: auto;
+	padding: var(--size-2-3) var(--size-4-2);
+	background: none;
+	box-shadow: none;
+	color: inherit;
+	font-size: inherit;
+}
+
+/* Lines the label up with the text below. */
+.spaced-recall-toolbar button:first-child {
+	margin-inline-start: calc(-1 * var(--size-4-2));
+}
+
+.spaced-recall-toolbar button:hover {
+	background-color: var(--background-modifier-hover);
+}
+
+.spaced-recall-chevron {
+	display: inline-flex;
+	--icon-size: var(--icon-xs);
 }
 
 .spaced-recall-phase {
@@ -141,4 +168,18 @@
 	margin-block: auto;
 	text-align: center;
 	color: var(--text-muted);
+}
+
+.spaced-recall-decks .setting-item-info {
+	padding-inline-start: calc(var(--spaced-recall-depth) * var(--size-4-6));
+}
+
+input.spaced-recall-number {
+	width: 7em;
+}
+
+input.spaced-recall-invalid,
+input.spaced-recall-invalid:focus {
+	border-color: var(--text-error);
+	box-shadow: none;
 }

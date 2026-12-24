@@ -11,8 +11,9 @@ function plural(n: number, noun: string): string {
  * cannot be reviewed at all. The text says so whenever it makes them differ.
  */
 export function cardCountLines(stats: IndexStats, schedule: ScheduleSummary): string[] {
-	const reviews = schedule.due + schedule.new + schedule.later + schedule.suspended;
+	const reviews = schedule.due + schedule.new + schedule.later + schedule.paused + schedule.suspended;
 	const states = [`${schedule.due} due today`, `${schedule.new} new`, `${schedule.later} later`];
+	if (schedule.paused > 0) states.push(`${schedule.paused} paused`);
 	if (schedule.suspended > 0) states.push(`${schedule.suspended} suspended`);
 
 	const lines = [`${plural(stats.cards, 'card')} in ${plural(stats.notes, 'note')}`, `${plural(reviews, 'review')}: ${states.join(', ')}`];

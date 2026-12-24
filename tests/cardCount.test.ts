@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { cardCountLines } from '../src/commands/cardCount';
 
 const stats = { notes: 2, cards: 8, twoWay: 2, emptyAnswers: 0, missingIds: 0, duplicateIds: 0 };
-const summary = { new: 10, due: 0, later: 0, suspended: 0 };
+const summary = { new: 10, due: 0, later: 0, paused: 0, suspended: 0 };
 
 describe('cardCountLines', () => {
 	it('explains why there are more reviews than cards', () => {
@@ -29,5 +29,9 @@ describe('cardCountLines', () => {
 			'2 cards need an ID before you can review them.',
 			'3 cards have no answer yet.',
 		]);
+	});
+
+	it('counts the cards that are paused by their deck', () => {
+		expect(cardCountLines({ ...stats, twoWay: 0 }, { ...summary, new: 5, paused: 3 })[1]).toBe('8 reviews: 0 due today, 5 new, 0 later, 3 paused');
 	});
 });

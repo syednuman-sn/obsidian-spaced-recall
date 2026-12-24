@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCards, parseNoteCard } from '../src/cards/parser';
 import { cardContext } from '../src/review/cardContext';
 
-const options = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'] };
+const options = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'], ownTags: [] };
 function contextOf(text: string, front: string) {
 	const card = parseCards(text, options).find((c) => c.front === front);
 	if (!card) throw new Error('no such card');
@@ -11,8 +11,8 @@ function contextOf(text: string, front: string) {
 
 describe('cardContext', () => {
 	it('gives the headings above the card and the text around it, without the card', () => {
-		const text = '# DB\nintro\n## Old\nx\n## Keys\nKeys identify rows.\n\nPK;;unique ^aaa\nMore. ^bbb\n\n## Next\nno';
-		expect(contextOf(text, 'PK')).toEqual({ headings: ['DB', 'Keys'], before: 'Keys identify rows.', after: 'More.' });
+		const text = '# DB\nintro\n## Old\nx\n## Keys ^ddd\nKeys identify rows.\n\nPK;;unique ^aaa\nMore. ^bbb\nFK;;refers ^ccc #sec\n\n## Next\nno';
+		expect(contextOf(text, 'PK')).toEqual({ headings: ['DB', 'Keys'], before: 'Keys identify rows.', after: 'More.\nFK;;refers #sec' });
 	});
 	it('leaves out the answer of a callout card and its ID line', () => {
 		const text = 'Before\n\n> [!question] Q\n\n> [!answer]-\n> secret\n\n^abc123\n\nAfter';
@@ -28,6 +28,6 @@ describe('cardContext', () => {
 	});
 	it('gives nothing for a whole-note card, whose surroundings are the answer', () => {
 		const text = '# H\nbody';
-		expect(cardContext(text, parseNoteCard(text, 'T', 'id1'))).toEqual({ headings: [], before: '', after: '' });
+		expect(cardContext(text, parseNoteCard(text, 'T', 'id1', []))).toEqual({ headings: [], before: '', after: '' });
 	});
 });
