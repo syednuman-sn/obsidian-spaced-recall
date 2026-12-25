@@ -36,6 +36,19 @@ export function editTarget(text: string, card: ParsedCard, answerType: string): 
 		const gap = last < card.startLine ? '\n' : '\n\n';
 		return { cursor: { line: last + gap.length, ch: 0 }, edit: { from: end, to: end, text: gap } };
 	}
+	if (card.format === 'heading') {
+		// The ID line needs a blank line below it, and so does an answer with something after it.
+		const hasIdLine = card.idLine !== null && card.idLine > card.startLine;
+		const top = hasIdLine ? (card.idLine ?? 0) : card.startLine;
+		let next = top + 1;
+		while (next < lines.length && lineAt(next).trim() === '') next++;
+		const missing = (hasIdLine ? 1 : 0) + 1 + (next < lines.length ? 1 : 0) - (next - top - 1);
+		const at = { line: top, ch: lineAt(top).length };
+		return {
+			cursor: { line: top + (hasIdLine ? 2 : 1), ch: 0 },
+			edit: missing > 0 ? { from: at, to: at, text: '\n'.repeat(missing) } : null,
+		};
+	}
 	if (card.format !== 'callout') {
 		const at = endOf(card.startLine);
 		// In `question;;#sec` the answer still needs a space before the tag.

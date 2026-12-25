@@ -47,8 +47,10 @@ export class SpacedRecallSettingTab extends PluginSettingTab {
 			);
 
 		new Setting(containerEl)
-			.setName('Whole-note card tag')
-			.setDesc('Notes with this tag become one card: the title is the question and the body the answer. With "card", #card/dbms also puts the card in the dbms deck.')
+			.setName('Card tag')
+			.setDesc(
+				'On a heading, this tag makes a card of the heading and the text below it. Anywhere else in a note it makes a card of the whole note: the title is the question and the body the answer. With "card", #card/dbms also puts the card in the dbms deck.',
+			)
 			.addText((text) =>
 				text.setValue(settings.noteCardTag).onChange(async (value) => {
 					settings.noteCardTag = parseTag(value);
@@ -59,7 +61,7 @@ export class SpacedRecallSettingTab extends PluginSettingTab {
 
 		new Setting(containerEl)
 			.setName('Add card IDs automatically')
-			.setDesc('Write a block ID after each new card in notes you edit on this device, once you leave the note.')
+			.setDesc('Write a block ID for each new card in notes you edit on this device, once you leave the note.')
 			.addToggle((toggle) =>
 				toggle.setValue(settings.autoWriteIds).onChange(async (value) => {
 					settings.autoWriteIds = value;

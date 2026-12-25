@@ -1,5 +1,5 @@
 /** The ways a card can be written in a note. */
-export type CardFormat = 'basic' | 'reversed' | 'callout' | 'note';
+export type CardFormat = 'basic' | 'reversed' | 'callout' | 'heading' | 'note';
 
 /** Which way round a card is asked. Only reversed cards have a reverse side. */
 export type CardSide = 'forward' | 'reverse';
@@ -19,7 +19,9 @@ export interface ParsedCard {
 	emptyAnswer: boolean;
 	/** The block ID already in the source (without `^`), or null if none yet. */
 	blockId: string | null;
-	/** True when a tag beside the ID hides it from Obsidian, until writing IDs puts it last again. */
+	/** The line that the ID is on, 0-based. Null without an ID, and for a whole note, which has it in front matter. */
+	idLine: number | null;
+	/** True when Obsidian does not take the ID for this card's, such as with a tag after it. Writing IDs puts it right. */
 	misplacedId: boolean;
 	/** First line of the card in the note, 0-based. */
 	startLine: number;

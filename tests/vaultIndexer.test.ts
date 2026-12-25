@@ -60,6 +60,20 @@ describe('VaultIndexer', () => {
 		expect(index.stats().missingIds).toBe(0);
 	});
 
+	it('puts the ID of a heading card below the heading, and leaves the other headings alone', async () => {
+		const { app, index } = await setup((a) => {
+			a.addNote('a.md', '');
+			a.addNote('other.md', '');
+		});
+		app.open('a.md');
+		app.setText('a.md', '## Notes\ntext\n### What is C? #card/c\nA language.\n### More\ntext');
+		app.open('other.md');
+		await settle();
+		expect(app.text('a.md')).toMatch(/^## Notes\ntext\n### What is C\? #card\/c\n\^card-[a-z0-9]{6}\n\nA language\.\n### More\ntext$/);
+		expect(index.cardsIn('a.md')).toMatchObject([{ front: 'What is C?', back: 'A language.' }]);
+		expect(index.stats()).toMatchObject({ cards: 1, missingIds: 0 });
+	});
+
 	it('does not write IDs to notes changed elsewhere, such as by sync', async () => {
 		const { app } = await setup((a) => a.addNote('synced.md', ''));
 		app.setText('synced.md', 'q;;a');

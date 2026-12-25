@@ -2,11 +2,11 @@ import { describe, expect, it } from 'vitest';
 import { parseCards, parseNoteCard } from '../src/cards/parser';
 import { cardContext } from '../src/review/cardContext';
 
-const options = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'], ownTags: [] };
+const options = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'], cardTag: 'card', ownTags: ['review', 'card', 'sec'] };
 function contextOf(text: string, front: string) {
 	const card = parseCards(text, options).find((c) => c.front === front);
 	if (!card) throw new Error('no such card');
-	return cardContext(text, card);
+	return cardContext(text, card, options.ownTags);
 }
 
 describe('cardContext', () => {
@@ -28,6 +28,27 @@ describe('cardContext', () => {
 	});
 	it('gives nothing for a whole-note card, whose surroundings are the answer', () => {
 		const text = '# H\nbody';
-		expect(cardContext(text, parseNoteCard(text, 'T', 'id1', []))).toEqual({ headings: [], before: '', after: '' });
+		expect(cardContext(text, parseNoteCard(text, 'T', 'id1', []), [])).toEqual({ headings: [], before: '', after: '' });
+	});
+	it('leaves the tags that are for the plugin out of the headings', () => {
+		expect(contextOf('# #card/dbms Joins #hard #sec ##\n^card-abc123\n\nq;;a', 'q').headings).toEqual(['Joins #hard']);
+	});
+
+	describe('of a heading card', () => {
+		it('is the headings that it is under and the text that leads up to it, never its answer', () => {
+			const text = '# DB\n## Keys\nKeys identify rows.\n\n### PK #card\n^card-abc123\n\nsecret\n#### Part\nsecret\n\n### Next\nno';
+			expect(contextOf(text, 'PK')).toEqual({ headings: ['DB', 'Keys'], before: 'Keys identify rows.', after: '' });
+		});
+		it('leaves out the heading next to it and its text', () => {
+			const text = '# DB\n### Other\nother text\n### PK #card\nsecret';
+			expect(contextOf(text, 'PK')).toEqual({ headings: ['DB'], before: '', after: '' });
+			expect(contextOf('### Other\nother text\n## PK #card\nsecret', 'PK')).toEqual({ headings: [], before: '', after: '' });
+			const long = 'other text\n'.repeat(12);
+			expect(contextOf(`# DB\n### Other\n${long}### PK #card\nsecret`, 'PK')).toEqual({ headings: ['DB'], before: '', after: '' });
+			expect(contextOf(`# Other\n${long}# PK #card\nsecret`, 'PK')).toEqual({ headings: [], before: '', after: '' });
+		});
+		it('is the start of the note if there is no heading above it', () => {
+			expect(contextOf('---\ntags: x\n---\nIntro\n\n### PK #card\nsecret', 'PK')).toEqual({ headings: [], before: 'Intro', after: '' });
+		});
 	});
 });

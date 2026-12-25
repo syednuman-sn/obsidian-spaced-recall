@@ -5,6 +5,9 @@ import { areDefaultWeights, isUsableWeights } from './scheduling/weights';
 /** The range of target retention the settings offer. Outside it FSRS gives impractical intervals. */
 export const RETENTION_LIMITS = { min: 0.7, max: 0.97 };
 
+/** The range of time limits for a question in practice, in seconds. */
+export const PRACTICE_SECONDS_LIMITS = { min: 3, max: 600 };
+
 /** Where deck names come from. */
 export type DeckSource = 'tags' | 'folders' | 'both';
 
@@ -16,7 +19,7 @@ export interface SpacedRecallSettings {
 	questionCalloutTypes: string[];
 	/** Callout types that hold the answer when they directly follow a question callout. */
 	answerCalloutTypes: string[];
-	/** Notes with this tag are whole-note cards: the title is the front, the body the back. */
+	/** Makes a card of the heading it is on and the text below it, or of the whole note if it is anywhere else. */
 	noteCardTag: string;
 	/** Whether tags, folders or both put cards in decks. */
 	deckSource: DeckSource;
@@ -40,6 +43,10 @@ export interface SpacedRecallSettings {
 	balanceLoad: boolean;
 	/** Point out cards that were forgotten this many times, or none if 0. */
 	leechThreshold: number;
+	/** Give each question in practice a time limit. */
+	practiceTimer: boolean;
+	/** That limit, in seconds. */
+	practiceSeconds: number;
 }
 
 export const DEFAULT_SETTINGS: SpacedRecallSettings = {
@@ -58,6 +65,8 @@ export const DEFAULT_SETTINGS: SpacedRecallSettings = {
 	fuzzDueDates: true,
 	balanceLoad: true,
 	leechThreshold: 8,
+	practiceTimer: false,
+	practiceSeconds: 15,
 };
 
 function isStringArray(value: unknown): value is string[] {
@@ -70,6 +79,10 @@ function isRetention(value: unknown): value is number {
 
 function isCount(value: unknown): value is number {
 	return Number.isInteger(value) && (value as number) >= 0;
+}
+
+function isPracticeSeconds(value: unknown): value is number {
+	return isCount(value) && value >= PRACTICE_SECONDS_LIMITS.min && value <= PRACTICE_SECONDS_LIMITS.max;
 }
 
 /** Reads saved deck settings, leaving out whatever is unusable. */
@@ -121,5 +134,7 @@ export function mergeSettings(saved: unknown): SpacedRecallSettings {
 	if (typeof s.fuzzDueDates === 'boolean') settings.fuzzDueDates = s.fuzzDueDates;
 	if (typeof s.balanceLoad === 'boolean') settings.balanceLoad = s.balanceLoad;
 	if (isCount(s.leechThreshold)) settings.leechThreshold = s.leechThreshold;
+	if (typeof s.practiceTimer === 'boolean') settings.practiceTimer = s.practiceTimer;
+	if (isPracticeSeconds(s.practiceSeconds)) settings.practiceSeconds = s.practiceSeconds;
 	return settings;
 }

@@ -1,10 +1,13 @@
-import { inlineTags, readIdLine, splitBlockId, withoutOwnTags } from './cardMarks';
+import { blankInlineSpans, readIdLine, splitBlockId, tagsIn, withoutOwnTags } from './cardMarks';
+import { parseHeadingCard } from './headingCards';
 import { ParsedCard } from './types';
 
 /** Settings the parser needs. Callout type names and tags are compared case-insensitively. */
 export interface ParserOptions {
 	questionCalloutTypes: string[];
 	answerCalloutTypes: string[];
+	/** The tag that makes a card of a heading and the text under it. */
+	cardTag: string;
 	/** Tags that tell the plugin what to do with a card. They are left out of its question and answer. */
 	ownTags: string[];
 }
@@ -72,16 +75,6 @@ export function maskedLines(lines: string[]): boolean[] {
 	return masked;
 }
 
-/** Replaces inline code, inline math and `%%comments%%` with filler of the same length. */
-function blankInlineSpans(line: string): string {
-	return line.replace(/(`+)[^`]*?\1|\$[^$\n]+\$|%%.*?%%/g, (m) => '\u0000'.repeat(m.length));
-}
-
-/** The tags in the parts of a card, leaving out code and math. */
-function tagsIn(parts: string[]): string[] {
-	return [...new Set(parts.flatMap((part) => inlineTags(blankInlineSpans(part))))];
-}
-
 /** Parses one line as a `front;;back` or `front;;;back` card, or returns null. */
 export function parseInlineLine(line: string, lineNo: number, ownTags: string[]): ParsedCard | null {
 	const trimmedStart = line.trimStart();
@@ -105,6 +98,7 @@ export function parseInlineLine(line: string, lineNo: number, ownTags: string[])
 		back,
 		emptyAnswer: back === '',
 		blockId: id,
+		idLine: id === null ? null : lineNo,
 		misplacedId: tagsAfterId,
 		startLine: lineNo,
 		endLine: lineNo,
@@ -192,6 +186,7 @@ function parseCalloutCard(
 		back,
 		emptyAnswer: back === '',
 		blockId: id.id,
+		idLine: id.id === null ? null : id.endLine,
 		misplacedId: id.misplaced,
 		startLine: start,
 		endLine: id.endLine,
@@ -200,7 +195,7 @@ function parseCalloutCard(
 	};
 }
 
-/** Finds every inline and callout card in a note. Whole-note cards are handled by `parseNoteCard`. */
+/** Finds every inline, callout and heading card in a note, in the order they start. Whole-note cards are handled by `parseNoteCard`. */
 export function parseCards(text: string, options: ParserOptions): ParsedCard[] {
 	const lines = splitLines(text);
 	const masked = maskedLines(lines);
@@ -224,7 +219,7 @@ export function parseCards(text: string, options: ParserOptions): ParsedCard[] {
 			while (i + 1 < lines.length && (lines[i + 1] ?? '').startsWith('>')) i++;
 			continue;
 		}
-		const card = parseInlineLine(line, i, options.ownTags);
+		const card = parseInlineLine(line, i, options.ownTags) ?? parseHeadingCard({ lines, masked }, i, options);
 		if (card) cards.push(card);
 	}
 	return cards;
@@ -253,6 +248,7 @@ export function parseNoteCard(text: string, title: string, noteId: string | null
 		back,
 		emptyAnswer: back === '',
 		blockId: noteId,
+		idLine: null,
 		misplacedId: false,
 		startLine: bodyStartLine,
 		endLine: Math.max(bodyStartLine, splitLines(text).length - 1),

@@ -42,6 +42,39 @@ describe('indexNote', () => {
 		expect(note('a.md', 'q;;a #card').map((c) => c.format)).toEqual(['basic']);
 	});
 
+	describe('with heading cards', () => {
+		const formats = (cards: ReturnType<typeof note>) => cards.map((c) => c.format);
+		const temporary = (cards: ReturnType<typeof note>) => cards.map((c) => c.temporary);
+
+		it('takes the card tag on a heading for its section only', () => {
+			const cards = note('a.md', '### Q #card/c\ntext\n\n### Plain\n\nq;;a');
+			expect(formats(cards)).toEqual(['heading', 'basic']);
+			expect(deckNames(cards)).toEqual([['c'], ['']]);
+		});
+
+		it.each(['### #card/c\ntext', '> ### Q #card/c\n> text', '- ### Q #card/c', '1. Text\n   > ### Q #card/c'])(
+			'never makes the note a card because of the tag on a heading that cannot be one: %j',
+			(text) => expect(note('a.md', text)).toEqual([]),
+		);
+
+		it('still makes a whole-note card when the tag is anywhere else, also in the section of a heading card', () => {
+			expect(formats(note('a.md', '### Q #card/c\ntext', ['card/c']))).toEqual(['note', 'heading']);
+			expect(formats(note('a.md', '### Q #card/c\ntext\n\n#card/c'))).toEqual(['note', 'heading']);
+		});
+
+		it('puts a heading card in the decks of its note as well', () => {
+			expect(deckNames(note('a.md', '#review/dbms\n\n### Q #card/c\ntext\n\nq;;a'))).toEqual([['dbms', 'c'], ['dbms']]);
+			expect(deckNames(note('a.md', '## Joins #review/dbms\n### Q #card\ntext\n\nq;;a'))).toEqual([['dbms'], ['dbms']]);
+		});
+
+		it('takes #sec on the heading or beside its ID for that card, and in the text below for the whole note', () => {
+			expect(temporary(note('a.md', '### Q #card/c #sec\ntext\n\nq;;a'))).toEqual([true, false]);
+			expect(temporary(note('a.md', '### Q #card/c\n^card-abc123 #sec\n\ntext\n\nq;;a'))).toEqual([true, false]);
+			expect(temporary(note('a.md', '### Q #card/c\ntext\n\nq;;a #sec'))).toEqual([false, true]);
+			expect(temporary(note('a.md', '### Q #card/c\ntext #sec\n\nq;;a'))).toEqual([true, true]);
+		});
+	});
+
 	it('ignores an invalid note ID', () => {
 		expect(note('n.md', 'body', ['card'], { 'sr-id': 'bad id!' })[0]?.blockId).toBeNull();
 	});

@@ -7,7 +7,7 @@ import { DAY_MS } from '../scheduling/days';
 import { plural } from '../utils/plural';
 import { addKeyButton } from './keyButton';
 import { renderMissingIds } from './missingIds';
-import { openDashboard } from './openView';
+import { openDashboard, openPractice } from './openView';
 
 interface DoneActions {
 	/** Starts on the cards that are left. */
@@ -37,5 +37,6 @@ export function renderDone(parent: HTMLElement, owner: Component, plugin: Spaced
 
 	const extra = el.createDiv({ cls: 'spaced-recall-buttons spaced-recall-extra' });
 	if (session.canUndo) addKeyButton(extra, owner, 'Undo last grade', 'U', undo);
+	owner.registerDomEvent(extra.createEl('button', { text: 'Practice' }), 'click', () => void openPractice(plugin, session.scope));
 	owner.registerDomEvent(extra.createEl('button', { text: 'Open dashboard' }), 'click', () => void openDashboard(plugin));
 }

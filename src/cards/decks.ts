@@ -57,7 +57,8 @@ function mostSpecific(decks: DeckRef[]): DeckRef[] {
 /**
  * The decks a card is in, always at least one. Flashcards go by `#review/…`
  * tags and whole notes by `#card/…` tags, but a note with only one of the two
- * kinds uses it for all its cards.
+ * kinds uses it for all its cards. A heading card goes by both kinds: a card
+ * tag makes it one, and its note can have the other kind.
  */
 export function decksOf(
 	card: { format: CardFormat; path: string; tags: string[] },
@@ -68,7 +69,8 @@ export function decksOf(
 		const byReviewTag = decksFromTags(card.tags, settings.deckTagPrefix);
 		const byCardTag = decksFromTags(card.tags, settings.noteCardTag);
 		const [own, other] = card.format === 'note' ? [byCardTag, byReviewTag] : [byReviewTag, byCardTag];
-		names.push(...(own.length > 0 ? own : other));
+		if (card.format === 'heading') names.push(...own, ...other);
+		else names.push(...(own.length > 0 ? own : other));
 	}
 	if (settings.deckSource !== 'tags') names.push(folderOf(card.path));
 

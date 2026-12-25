@@ -40,7 +40,7 @@ describe('deck names', () => {
 });
 
 describe('decksOf', () => {
-	const names = (format: 'basic' | 'note', tags: string[], over: Partial<typeof DEFAULT_SETTINGS> = {}, path = 'Uni/DBMS/a.md') =>
+	const names = (format: 'basic' | 'heading' | 'note', tags: string[], over: Partial<typeof DEFAULT_SETTINGS> = {}, path = 'Uni/DBMS/a.md') =>
 		decksOf({ format, tags, path }, { ...DEFAULT_SETTINGS, ...over }).map((d) => d.name);
 
 	it('puts flashcards in decks by #review tags and whole notes by #card tags', () => {
@@ -52,6 +52,12 @@ describe('decksOf', () => {
 	it('uses the other kind of tag when a note has only that one', () => {
 		expect(names('basic', ['card/dbms'])).toEqual(['dbms']);
 		expect(names('note', ['card', 'review/dbms'])).toEqual(['dbms']);
+	});
+
+	it('goes by both kinds of tag for a heading card, as a card tag marks it but its note can have the other kind', () => {
+		expect(names('heading', ['review/dbms', 'card/c'])).toEqual(['dbms', 'c']);
+		expect(names('heading', ['review/dbms', 'card'])).toEqual(['dbms']);
+		expect(names('heading', ['card/c'])).toEqual(['c']);
 	});
 
 	it('gives a card with no named deck the group for those', () => {

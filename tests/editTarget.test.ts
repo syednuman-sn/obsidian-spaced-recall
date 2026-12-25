@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { parseCards, parseNoteCard, splitLines } from '../src/cards/parser';
 import { editTarget } from '../src/review/editTarget';
 
-const options = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'], ownTags: ['card', 'sec'] };
+const options = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'], cardTag: 'card', ownTags: ['card', 'sec'] };
 
 /** Opens the only card for editing, types `typed` at the cursor, and returns the note. */
 function typeInto(text: string, typed: string, card = parseCards(text, options)[0]): string {
@@ -42,6 +42,13 @@ describe('editTarget', () => {
 		['an answer callout holding only a tag', '> [!question] Q\n\n> [!answer]-\n> #sec', '> [!question] Q\n\n> [!answer]-\n> typed #sec'],
 		['a tagged question with the ID on it', '> [!question] Q #sec ^abc', '> [!question] Q #sec\n\n> [!answer]-\n> typed\n\n^abc'],
 		['a question with a tag after the ID', '> [!question] Q ^abc #sec', '> [!question] Q #sec\n\n> [!answer]-\n> typed\n\n^abc'],
+		['a heading with its ID below', '### Q #card\n^card-abc123', '### Q #card\n^card-abc123\n\ntyped'],
+		['a heading and the next one', '### Q #card\n^card-abc123\n\n### Next\ntext', '### Q #card\n^card-abc123\n\ntyped\n\n### Next\ntext'],
+		['a heading right above the next one', '### Q #card ^mine\n### Next', '### Q #card ^mine\ntyped\n\n### Next'],
+		['a heading with room below it', '### Q #card\n\n^card-abc123\n\n\n\n### Next', '### Q #card\n\n^card-abc123\n\ntyped\n\n### Next'],
+		['a heading above a dividing line', '### Q #card\n^card-abc123\n\n---\n', '### Q #card\n^card-abc123\n\ntyped\n\n---\n'],
+		['a heading at the end of a note', '### Q #card\n^card-abc123\n', '### Q #card\n^card-abc123\n\ntyped'],
+		['a heading with no ID', '### Q #card\n', '### Q #card\ntyped'],
 	])('puts the cursor where the answer goes: %s', (_name, before, after) => {
 		const result = typeInto(before, 'typed');
 		expect(result).toBe(after);

@@ -1,10 +1,10 @@
-import { readIdLine, splitBlockId } from '../cards/cardMarks';
+import { readIdLine, splitBlockId, withoutOwnTags } from '../cards/cardMarks';
+import { readHeading } from '../cards/headingCards';
 import { maskedLines, splitLines } from '../cards/parser';
 import type { ParsedCard } from '../cards/types';
 
 /** How many lines to show on each side of the card. */
 const CONTEXT_LINES = 8;
-const HEADING = /^(#{1,6})\s+(.*)$/;
 
 /** Where a card sits in its note. The card itself is left out, so this never gives away its answer. */
 export interface CardContext {
@@ -15,23 +15,30 @@ export interface CardContext {
 	after: string;
 }
 
-export function cardContext(text: string, card: ParsedCard): CardContext {
+/** `ownTags` are the plugin's own tags, which are left out of the headings. */
+export function cardContext(text: string, card: ParsedCard, ownTags: string[]): CardContext {
 	if (card.format === 'note') return { headings: [], before: '', after: '' };
 	const lines = splitLines(text);
 	const masked = maskedLines(lines);
-	const heading = (n: number) => (masked[n] ? null : HEADING.exec(lines[n] ?? ''));
+	const heading = (n: number) => (masked[n] ? null : readHeading(lines[n] ?? ''));
 
 	const headings: string[] = [];
-	let level = 7;
+	// A heading card is only under headings of a level above its own. Other cards can be under any.
+	const ownLevel = card.format === 'heading' ? (heading(card.startLine)?.level ?? 7) : 7;
+	let level = ownLevel;
 	for (let n = card.startLine - 1; n >= 0 && level > 1; n--) {
-		const m = heading(n);
-		if (!m?.[1] || m[1].length >= level) continue;
-		level = m[1].length;
-		headings.unshift(splitBlockId(m[2] ?? '').text.trim());
+		const found = heading(n);
+		if (!found || found.level >= level) continue;
+		level = found.level;
+		headings.unshift(withoutOwnTags(found.text, ownTags));
 	}
 
 	let from = card.startLine;
-	const first = Math.max(frontMatterEnd(lines), card.startLine - CONTEXT_LINES);
+	let above = card.startLine - 1;
+	while (above >= 0 && !heading(above)) above--;
+	// The text above a heading card can be about the heading next to it.
+	const isApart = (heading(above)?.level ?? 0) >= ownLevel;
+	const first = isApart ? from : Math.max(frontMatterEnd(lines), from - CONTEXT_LINES);
 	while (from > first && !heading(from - 1)) from--;
 	// Half a code or math block would not render, so leave it out.
 	while (from < card.startLine && masked[from] && masked[from - 1] && from > frontMatterEnd(lines)) from++;

@@ -6,6 +6,7 @@ import { localDay } from '../scheduling/days';
 import type { GradeChoice, ReviewScheduler } from '../scheduling/reviewScheduler';
 import type { SpacedRecallSettings } from '../settings';
 import type { ReviewRating } from '../storage/events';
+import { looksSame } from './cardText';
 import { Outlook, Snapshot } from './outlook';
 import { Candidate, keepSidesApart } from './queue';
 import { EVERYTHING, ReviewScope } from './scope';
@@ -225,11 +226,4 @@ export class ReviewSession {
 
 function toSessionCard({ key, card, schedule }: Candidate): SessionCard {
 	return { key, side: parseSideKey(key).side, card, phase: schedule.phase };
-}
-
-/** Whether the review pane would show both cards the same way. */
-function looksSame(a: IndexedCard, b: IndexedCard): boolean {
-	const deckNames = (card: IndexedCard) => card.decks.map(({ name }) => name).join('\n');
-	const fields = ['front', 'back', 'path', 'format', 'temporary'] as const;
-	return fields.every((field) => a[field] === b[field]) && deckNames(a) === deckNames(b);
 }

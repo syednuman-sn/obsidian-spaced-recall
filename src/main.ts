@@ -9,7 +9,8 @@ import { getDeviceId } from './storage/deviceId';
 import { LogWatcher } from './storage/logWatcher';
 import { ReviewStore } from './storage/reviewStore';
 import { DashboardView } from './ui/dashboardView';
-import { DASHBOARD_ICON, DASHBOARD_VIEW_TYPE, openDashboard, openReview, REVIEW_ICON, REVIEW_VIEW_TYPE } from './ui/openView';
+import { DASHBOARD_ICON, DASHBOARD_VIEW_TYPE, openDashboard, openReview, PRACTICE_VIEW_TYPE, REVIEW_ICON, REVIEW_VIEW_TYPE } from './ui/openView';
+import { PracticeView } from './ui/practiceView';
 import { ReviewView } from './ui/reviewView';
 import { SpacedRecallSettingTab } from './ui/settingsTab';
 import { Listeners } from './utils/listeners';
@@ -53,6 +54,7 @@ export default class SpacedRecallPlugin extends Plugin {
 		});
 
 		this.registerView(REVIEW_VIEW_TYPE, (leaf) => new ReviewView(leaf, this));
+		this.registerView(PRACTICE_VIEW_TYPE, (leaf) => new PracticeView(leaf, this));
 		this.registerView(DASHBOARD_VIEW_TYPE, (leaf) => new DashboardView(leaf, this));
 		this.addRibbonIcon(REVIEW_ICON, 'Review cards', () => void openReview(this));
 		this.addRibbonIcon(DASHBOARD_ICON, 'Open review dashboard', () => void openDashboard(this));

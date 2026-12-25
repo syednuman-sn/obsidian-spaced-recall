@@ -12,10 +12,11 @@ export async function renderContext(el: HTMLElement, owner: Component, plugin: S
 	const pathEl = el.createDiv({ cls: 'spaced-recall-path', text: card.path.replace(/\.md$/, '').split('/').join(' / ') });
 	const file = app.vault.getFileByPath(card.path);
 	const text = file ? await app.vault.cachedRead(file) : '';
-	const found = findCard(text, card, parserOptions(settings));
+	const options = parserOptions(settings);
+	const found = findCard(text, card, options);
 	// The next card may be on screen by now.
 	if (!found || !el.isConnected) return;
-	const { headings, before, after } = cardContext(text, found);
+	const { headings, before, after } = cardContext(text, found, options.ownTags);
 	for (const heading of headings) {
 		setIcon(pathEl.createSpan({ cls: 'spaced-recall-separator' }), 'chevron-right');
 		pathEl.createSpan({ text: heading });

@@ -87,3 +87,18 @@ describe('mergeSettings deck checks', () => {
 		expect(DEFAULT_SETTINGS.decks).toEqual({});
 	});
 });
+
+describe('mergeSettings practice checks', () => {
+	it('starts without a time limit, and offers 15 seconds', () => {
+		expect(mergeSettings(null)).toMatchObject({ practiceTimer: false, practiceSeconds: 15 });
+	});
+
+	it('keeps a valid time limit', () => {
+		const saved = { practiceTimer: true, practiceSeconds: 40 };
+		expect(mergeSettings(saved)).toMatchObject(saved);
+	});
+
+	it.each([0, 2, 601, 2.5, '30', null])('falls back when the number of seconds is unusable: %j', (practiceSeconds) => {
+		expect(mergeSettings({ practiceTimer: 'yes', practiceSeconds })).toEqual(DEFAULT_SETTINGS);
+	});
+});

@@ -1,7 +1,5 @@
 import { Component, ItemView, Menu, Notice, Scope, ViewStateResult, WorkspaceLeaf } from 'obsidian';
-import { NO_DECK } from '../cards/decks';
 import type SpacedRecallPlugin from '../main';
-import { cardText } from '../review/cardText';
 import { intervalLabel } from '../review/intervalLabel';
 import { keyAction, ReviewAction } from '../review/keys';
 import { readScope, ReviewScope } from '../review/scope';
@@ -9,10 +7,9 @@ import { ReviewSession, SessionCard } from '../review/session';
 import { countsText } from '../review/sessionText';
 import type { CardPhase } from '../scheduling/cardScheduler';
 import { isLeech } from '../scheduling/progress';
-import { renderContext } from './contextPanel';
+import { renderAnswer, renderLabels, renderQuestion } from './cardBody';
 import { renderDone } from './doneScreen';
 import { addKeyButton } from './keyButton';
-import { renderMarkdown } from './markdown';
 import { openCard } from './openCard';
 import { DASHBOARD_ICON, openDashboard, REVIEW_ICON, REVIEW_VIEW_TYPE } from './openView';
 import { setSuspended } from './setSuspended';
@@ -225,14 +222,9 @@ export class ReviewView extends ItemView {
 	}
 
 	private renderCard(current: SessionCard, owner: Component): void {
-		const { card, side } = current;
-		const { question, answer, plainQuestion } = cardText(card, side);
-
 		const header = this.contentEl.createDiv({ cls: 'spaced-recall-header' });
 		header.createSpan({ cls: 'spaced-recall-phase', text: PHASE_LABELS[current.phase] });
-		for (const { name } of card.decks) if (name !== NO_DECK) header.createSpan({ text: name });
-		if (card.temporary) header.createSpan({ text: `#${this.plugin.settings.temporaryTag}` });
-		if (card.format === 'reversed') header.createSpan({ text: side === 'reverse' ? 'Back to front' : 'Front to back' });
+		renderLabels(header, this.plugin, current);
 		const schedule = this.plugin.scheduler.get(current.key);
 		if (isLeech(schedule, this.plugin.settings.leechThreshold)) {
 			const tip = `Forgotten ${schedule.lapses} times. Try to rewrite it or split it up.`;
@@ -240,15 +232,10 @@ export class ReviewView extends ItemView {
 		}
 
 		const body = this.contentEl.createDiv({ cls: 'spaced-recall-body' });
-		if (this.contextShown) void renderContext(body.createDiv({ cls: 'spaced-recall-context' }), owner, this.plugin, card);
-		const questionEl = body.createDiv({ cls: 'spaced-recall-question' });
-		if (plainQuestion) questionEl.setText(question);
-		else renderMarkdown(this.app, owner, question, questionEl, card.path);
-
+		renderQuestion(body, owner, this.plugin, current, this.contextShown);
 		if (this.session.revealed) {
-			const answerEl = body.createDiv({ cls: 'spaced-recall-answer' });
-			if (card.emptyAnswer) this.renderNoAnswer(answerEl, owner);
-			else renderMarkdown(this.app, owner, answer, answerEl, card.path);
+			if (current.card.emptyAnswer) this.renderNoAnswer(body.createDiv({ cls: 'spaced-recall-answer' }), owner);
+			else renderAnswer(body, owner, this.plugin, current);
 		}
 		this.renderFooter(owner);
 	}

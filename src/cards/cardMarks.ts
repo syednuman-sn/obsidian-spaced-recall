@@ -13,12 +13,15 @@ const TRAILING_ID = /\s\^([A-Za-z0-9-]+)((?:\s+#\S+)*)\s*$/;
 /** A line that is only a block ID, such as `^ab12cd`, and any tags typed beside it. */
 const ID_LINE = /^((?:#\S+\s+)*)\^([A-Za-z0-9-]+)((?:\s+#\S+)*)\s*$/;
 
-export function inlineTags(text: string): string[] {
-	const tags = new Set<string>();
-	for (const m of text.matchAll(TAG)) {
-		if (m[1]) tags.add(m[1]);
-	}
-	return [...tags];
+/** Replaces inline code, inline math and `%%comments%%` with filler of the same length. */
+export function blankInlineSpans(line: string): string {
+	return line.replace(/(`+)[^`]*?\1|\$[^$\n]+\$|%%.*?%%/g, (m) => '\u0000'.repeat(m.length));
+}
+
+/** The tags in the parts of a card, without `#`. Leaves out code and math. */
+export function tagsIn(parts: string[]): string[] {
+	const tags = parts.flatMap((part) => [...blankInlineSpans(part).matchAll(TAG)].map((m) => m[1] ?? ''));
+	return [...new Set(tags)];
 }
 
 /**

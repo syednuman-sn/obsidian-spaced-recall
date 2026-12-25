@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
+import { overview } from '../src/dashboard/overview';
 import SpacedRecallPlugin from '../src/main';
+import { practiceCards } from '../src/practice/practiceCards';
+import { PracticeSession } from '../src/practice/practiceSession';
+import { EVERYTHING } from '../src/review/scope';
 import { DEFAULT_SETTINGS } from '../src/settings';
 import { serializeEvent } from '../src/storage/events';
 import { FakeApp } from './mocks/fakeApp';
@@ -25,7 +29,7 @@ describe('plugin lifecycle', () => {
 		expect(plugin.settings).toEqual(DEFAULT_SETTINGS);
 		expect(plugin.indexer.index.stats().cards).toBe(2);
 		const ids = (plugin as unknown as { commands: { id: string }[] }).commands.map((c) => c.id);
-		expect(ids).toEqual(['review-cards', 'open-dashboard', 'add-card-ids-current-note', 'add-card-ids-vault', 'show-card-stats', 'rebuild-review-history']);
+		expect(ids).toEqual(['review-cards', 'practice-cards', 'open-dashboard', 'add-card-ids-current-note', 'add-card-ids-vault', 'show-card-stats', 'rebuild-review-history']);
 	});
 
 	it('removes every listener on unload', async () => {
@@ -103,6 +107,45 @@ describe('plugin lifecycle', () => {
 		plugin.settings.decks = { dbms: { active: false } };
 		await plugin.saveSettings();
 		expect(plugin.scheduler.summary()).toMatchObject({ new: 1, paused: 1 });
+	});
+
+	it('leaves notes, review history, due dates and statistics as they are during practice', async () => {
+		const app = new FakeApp();
+		app.addNote('a.md', 'q;;a #review/dbms ^one\nr;;;s ^two\nt;;u #sec ^three');
+		const { plugin } = await loaded(app);
+		const { indexer, reviews, scheduler, settings } = plugin;
+		const { index } = indexer;
+		for (const rating of [3, 1, 3] as const) await scheduler.grade('one', rating);
+		await scheduler.grade('two', 4);
+		await settle();
+		const now = Date.now();
+		const keys = [...index.sides()].map(({ key }) => key);
+		// A copy, as the plugin goes on with the same objects.
+		const look = () =>
+			structuredClone({
+				note: app.text('a.md'),
+				files: app.adapter.files,
+				cards: [...index.allCards()],
+				schedules: keys.map((key) => [scheduler.history(key), scheduler.get(key)]),
+				overview: overview({ index, scheduler, store: reviews, settings }, now),
+			});
+		const before = look();
+
+		const { notes } = practiceCards({ index, history: (key) => scheduler.history(key), decks: settings.decks }, EVERYTHING, now);
+		const session = new PracticeSession(index);
+		session.start(notes.flatMap(({ keys }) => keys), 1000);
+		while (session.current) {
+			session.reveal();
+			session.answer(session.answered % 2 === 0);
+		}
+		expect(session.answered).toBe(4);
+		session.repeatMissed();
+		session.reveal();
+		session.answer(true);
+		session.goBack();
+		session.end();
+		await settle();
+		expect(look()).toEqual(before);
 	});
 
 	it('takes over settings that were changed on another device', async () => {

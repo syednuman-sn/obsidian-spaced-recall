@@ -5,7 +5,7 @@ import type SpacedRecallPlugin from '../main';
 import type { CardFilter, ReviewScope } from '../review/scope';
 
 /** The name of each filter. The one for temporary cards is left out while no tag is set for them. */
-function filterLabels(temporaryTag: string): [CardFilter, string][] {
+export function filterLabels(temporaryTag: string): [CardFilter, string][] {
 	const labels: [CardFilter, string][] = [['all', 'All cards']];
 	if (temporaryTag !== '') labels.push(['temporary', `Only #${temporaryTag} cards`]);
 	labels.push(['edited', 'Notes edited today'], ['failed', 'Failed in the last 7 days']);

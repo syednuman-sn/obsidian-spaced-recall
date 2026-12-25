@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { findCard, maskedLines, parseCards, parseInlineLine, parseNoteCard, splitLines } from '../src/cards/parser';
 
-const opts = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'], ownTags: ['review', 'card', 'sec'] };
+const opts = { questionCalloutTypes: ['question'], answerCalloutTypes: ['answer'], cardTag: 'card', ownTags: ['review', 'card', 'sec'] };
 const parse = (text: string) => parseCards(text, opts);
 
 describe('inline cards', () => {
@@ -179,7 +179,7 @@ describe('callout cards', () => {
 	});
 
 	it('uses configured callout types', () => {
-		const custom = { questionCalloutTypes: ['faq', 'q'], answerCalloutTypes: ['a'], ownTags: [] };
+		const custom = { questionCalloutTypes: ['faq', 'q'], answerCalloutTypes: ['a'], cardTag: 'card', ownTags: [] };
 		expect(parseCards('> [!faq] Q\n\n> [!a]\n> A', custom)[0]).toMatchObject({ front: 'Q', back: 'A' });
 		expect(parseCards('> [!question] Q\n\n> [!answer]\n> A', custom)).toEqual([]);
 	});

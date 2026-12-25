@@ -1,4 +1,5 @@
 import { readIdLine, splitBlockId } from './cardMarks';
+import { HEADING_ID_PREFIX, writeHeadingId } from './headingCards';
 import { parseCards, ParserOptions, splitLines } from './parser';
 import { CardSideRef, ParsedCard } from './types';
 
@@ -11,10 +12,10 @@ export function randomBlockId(random: () => number = Math.random): string {
 	return id;
 }
 
-/** Makes an ID that `isTaken` does not know about. */
-export function uniqueBlockId(isTaken: (id: string) => boolean, random: () => number = Math.random): string {
+/** Makes an ID that `isTaken` does not know about, starting with `prefix` if one is given. */
+export function uniqueBlockId(isTaken: (id: string) => boolean, random: () => number = Math.random, prefix = ''): string {
 	for (;;) {
-		const id = randomBlockId(random);
+		const id = prefix + randomBlockId(random);
 		if (!isTaken(id)) return id;
 	}
 }
@@ -81,7 +82,7 @@ export function assignBlockIds(text: string, parser: ParserOptions, opts: Assign
 			if (card.misplacedId) jobs.push({ card, id: card.blockId });
 			continue;
 		}
-		const id = uniqueBlockId(isTaken, opts.random);
+		const id = uniqueBlockId(isTaken, opts.random, card.format === 'heading' ? HEADING_ID_PREFIX : '');
 		inThisNote.add(id);
 		jobs.push({ card, id });
 	}
@@ -89,7 +90,8 @@ export function assignBlockIds(text: string, parser: ParserOptions, opts: Assign
 
 	// Edit from the bottom up so earlier line numbers stay valid.
 	for (const { card, id } of [...jobs].reverse()) {
-		if (card.blockId) rewriteId(lines, card, id);
+		if (card.format === 'heading') writeHeadingId(lines, card, id);
+		else if (card.blockId) rewriteId(lines, card, id);
 		else insertId(lines, card, id);
 	}
 	const added = jobs.filter(({ card, id }) => card.blockId !== id);

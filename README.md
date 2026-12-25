@@ -6,12 +6,13 @@ Spaced repetition for [Obsidian](https://obsidian.md), scheduled with [FSRS](htt
 
 ## Features
 
-- Flashcards written inline in your notes (`;;` basic, `;;;` reversed), as callouts (`[!question]` / `[!answer]`), or whole notes as cards.
+- Flashcards written inline in your notes (`;;` basic, `;;;` reversed), as callouts (`[!question]` / `[!answer]`), as headings with the text below them, or whole notes as cards.
 - FSRS scheduling, with your own weights if you have them.
 - Review history stored in sync-safe, per-device log files, keyed by block IDs, so your notes stay clean.
 - Decks built from tags and folders, which you can turn on and off.
 - A keyboard-driven review pane that can jump straight to the card's block in its note, and undo a wrong grade.
 - A dashboard with what is due, how your reviews are going, and the cards you keep forgetting.
+- Practice for an exam or a viva: pick the notes, set a time limit if you like, and repeat what you missed. It never changes your review history.
 
 ## Writing cards
 
@@ -24,15 +25,43 @@ Explain 3NF;;                    <- no answer yet: answer it at first review
 
 > [!answer]-
 > Atomicity, consistency, isolation, durability.
+
+### Operator precedence in C #card/c
+
+`*` and `/` come before `+` and `-`.
 ```
 
-- A note tagged `#card` is one card: its title is the question and its body the answer.
+- A heading tagged `#card` is a card with the text below it. More about that [below](#headings-as-cards).
+- A note with the tag `#card` anywhere else, such as in its properties, is one card: its title is the question and its body the answer.
 - Cards in code blocks, math blocks and `%%` comments are ignored.
 - Callout types and tags can be changed in **Settings → Spaced Recall**.
 
-Each card gets a block ID such as `^k3x9ab` so its history survives edits and moves. IDs are added to a note you edit once you leave it, or on demand with **Add card IDs to current note** or **Add card IDs to all notes**. A whole-note card keeps its ID in the `sr-id` property.
+Each card gets a block ID such as `^k3x9ab` so its history survives edits and moves. IDs are added to a note you edit once you leave it, or on demand with **Add card IDs to current note** or **Add card IDs to all notes**. A whole-note card keeps its ID in the `sr-id` property. A heading has it on a line of its own below, such as `^card-k3x9ab`, because an ID in the heading would break links to it.
 
-An ID belongs at the very end of its line. If you type a tag after it, the card keeps its history, and the ID moves to the end again the next time IDs are written.
+An ID belongs at the very end of its line. If you type a tag after it, the card keeps its history, and the ID moves to the end again the next time IDs are written. The same goes for text that you type between a heading and its ID: the ID moves back up.
+
+### Headings as cards
+
+Put `#card` at the end of a heading, or `#card/c` to add the card to the deck `c`:
+
+```markdown
+### Operator precedence in C #card/c
+
+`*` and `/` come before `+` and `-`.
+
+#### Operators on the same level
+
+Most go from left to right.
+
+### Arrays in C                    <- no tag, so not a card
+```
+
+- The answer is everything up to the next heading of the same level or above. The `####` part above belongs to the card.
+- The tag is only about this heading, and never makes a card of the whole note.
+- Other tags for the card, such as `#sec`, go on the heading as well. In the text below it, they are about all the cards in the note.
+- Flashcards in the text below the heading are still cards of their own.
+- Headings in quotes, callouts and lists cannot be cards.
+- The tag becomes part of the heading's name, so links to that heading no longer find it. If you have such links, add the tag with the command **Rename this heading...**, and Obsidian updates them.
 
 ## Decks
 
@@ -45,7 +74,7 @@ What is a tuple?;;A row of a relation
 What is a natural join?;;A join on all columns with the same name #review/dbms/joins
 ```
 
-- `#review/dbms` is for flashcards and `#card/dbms` for whole notes. Both mean the same `dbms` deck. If a note has only one of the two, it counts for all the cards in the note.
+- `#review/dbms` is for flashcards and `#card/dbms` for whole notes. Both mean the same `dbms` deck. If a note has only one of the two, it counts for all the cards in the note. A heading card goes by both.
 - A tag on a card is about that card. A tag anywhere else in the note, or in its properties, is about all the cards in it.
 - `dbms/joins` is a sub-deck of `dbms`, so reviewing `dbms` includes it.
 - A card can be in several decks. Cards in none are listed under **No deck**.
@@ -96,6 +125,25 @@ A card with no answer yet still comes up. Press `E` to write the answer in the n
 
 Taking back a grade shows the card again, so that you can pick the right one. Repeat it to go further back, up to where you opened the review tab or chose the deck.
 
+## Practice
+
+Practice is for going through your notes before an exam or a viva. It asks each card once, in random order, and leaves your review history, due dates and statistics as they are.
+
+Run **Practice cards**, or select **Practice** in the dashboard or at the end of a review. Then choose what to practice:
+
+- **Deck** and **Cards** work as in a review. A deck gives all its cards, also `#sec` cards that its reviews leave out. **All decks** leaves out the decks that are off.
+- **Time limit** gives you a number of seconds for each question. Say your answer out loud. When the time is up, the right one appears. The time waits while you are in another tab.
+- **Notes** lists the notes that the cards are in. Clear the box of each note that you do not want.
+
+| Key | Action |
+| --- | --- |
+| `Space` or `Enter` | Show the answer, then mark it **Got it** |
+| `1` or `2` | Missed it or Got it |
+| `C` or `E` | Show the context or open the note, as in a review |
+| `U` or `Ctrl+Z` (`Cmd+Z` on a Mac) | Take back the last answer |
+
+At the end you see how many cards you knew, and can repeat the ones you missed. None of this is saved. Suspended cards and cards with no answer yet are left out.
+
 ## Dashboard
 
 Select the gauge icon in the ribbon, or run **Open dashboard**. It shows:
@@ -137,6 +185,24 @@ Your reviews are kept in a normal folder of your vault, `Spaced Recall history`,
 - With Obsidian Sync, turn on **Sync all other types** on each device.
 - With Git, commit the folder along with your notes. You can ignore `.obsidian/plugins/spaced-recall/cache/`, which only makes the plugin start faster and is rebuilt when needed.
 
+## What changes in your vault
+
+If you keep your vault in Git, this is all that you will see from the plugin:
+
+| Change | When |
+| --- | --- |
+| An ID at the end of a flashcard, or on its own line below a callout or heading card | When you leave a note that you have edited, or when you add IDs with a command or button |
+| The `sr-id` property of a whole-note card | The same |
+| Room for the answer | When you press `E` on a card that has none |
+| A line in `Spaced Recall history/` | When you review or suspend a card, or take a grade back |
+| `.obsidian/plugins/spaced-recall/data.json` | When you change a setting, the time limit in practice included |
+| `.obsidian/plugins/spaced-recall/cache/` | Often. Leave it out of Git |
+
+- Turning the plugin on, opening notes and reviewing do not change your notes.
+- An ID stays the same once it is there. A copy of a card gets a new one.
+- When a note gets its first `sr-id`, Obsidian writes all its properties in its own style. For example, `tags: [a, b]` becomes a list with one tag on each line, and comments are lost.
+- To add IDs only with the commands, turn off **Add card IDs automatically** in the settings.
+
 ## Roadmap
 
 | Phase | Scope |
@@ -147,7 +213,8 @@ Your reviews are kept in a normal folder of your vault, `Spaced Recall history`,
 | 3 | Review pane |
 | 4 | Decks |
 | 5 | Dashboard, statistics, undo, often forgotten cards |
-| 6 | Documentation, beta via BRAT, community plugin submission |
+| 6 | Headings as cards, practice with a time limit |
+| 7 | Documentation, beta via BRAT, community plugin submission |
 
 ## Installation
 

@@ -1,6 +1,7 @@
 import { SpacedRecallSettings } from '../settings';
 import { decksOf, isTagUnder } from './decks';
-import { parseCards, parseNoteCard, ParserOptions } from './parser';
+import { looksLikeHeading } from './headingCards';
+import { parseCards, parseNoteCard, ParserOptions, splitLines } from './parser';
 import { IndexedCard } from './types';
 
 /** Front matter key that holds a whole-note card's ID. */
@@ -10,6 +11,7 @@ export function parserOptions(settings: SpacedRecallSettings): ParserOptions {
 	return {
 		questionCalloutTypes: settings.questionCalloutTypes,
 		answerCalloutTypes: settings.answerCalloutTypes,
+		cardTag: settings.noteCardTag,
 		ownTags: [settings.deckTagPrefix, settings.noteCardTag, settings.temporaryTag],
 	};
 }
@@ -42,13 +44,19 @@ export function noteIdFrom(frontmatter: Record<string, unknown> | null): string 
 
 /**
  * All cards in one note, with their decks. A tag on a card is about that card.
- * A tag anywhere else in the note is about all of its cards.
+ * A tag anywhere else in the note is about all of its cards. The section of a
+ * heading card can hold other cards, so only the heading and its ID line count
+ * as the card.
  */
 export function indexNote(text: string, note: NoteInfo, settings: SpacedRecallSettings): IndexedCard[] {
 	const options = parserOptions(settings);
 	const cards = parseCards(text, options);
-	const isOnCard = (line: number) => cards.some((card) => line >= card.startLine && line <= card.endLine);
-	const noteTags = note.tags.filter(({ line }) => line === null || !isOnCard(line)).map(({ tag }) => tag);
+	const isOnCard = (line: number) =>
+		cards.some((card) => (card.format === 'heading' ? line === card.startLine || line === card.idLine : line >= card.startLine && line <= card.endLine));
+	// A card tag on a heading is about its section, so it never makes the note a card.
+	const lines = splitLines(text);
+	const isForSection = ({ tag, line }: NoteTag) => isTagUnder(tag, settings.noteCardTag) && looksLikeHeading(lines[line ?? -1] ?? '');
+	const noteTags = note.tags.filter((found) => found.line === null || !(isOnCard(found.line) || isForSection(found))).map(({ tag }) => tag);
 	if (noteTags.some((tag) => isTagUnder(tag, settings.noteCardTag))) {
 		cards.unshift(parseNoteCard(text, note.title, noteIdFrom(note.frontmatter), options.ownTags));
 	}

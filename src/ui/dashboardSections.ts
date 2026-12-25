@@ -7,7 +7,7 @@ import { deckLabel, shortDeckLabel } from '../decks/deckList';
 import type SpacedRecallPlugin from '../main';
 import { EVERYTHING } from '../review/scope';
 import { renderMissingIds } from './missingIds';
-import { openReview } from './openView';
+import { openPractice, openReview } from './openView';
 
 const PERIODS: [Period, string][] = [
 	['today', 'Today'],
@@ -25,7 +25,7 @@ const STAGES: [Stage, string][] = [
 	['suspended', 'Suspended'],
 ];
 
-/** What there is to do now, with a button to start. */
+/** What there is to do now, with a button to start, and one to practice instead. */
 export function renderToday(parent: HTMLElement, owner: Component, plugin: SpacedRecallPlugin, data: Overview): void {
 	const el = parent.createDiv({ cls: 'spaced-recall-today' });
 	const text = el.createDiv();
@@ -35,6 +35,7 @@ export function renderToday(parent: HTMLElement, owner: Component, plugin: Space
 		const button = el.createEl('button', { cls: 'mod-cta', text: 'Review' });
 		owner.registerDomEvent(button, 'click', () => void openReview(plugin, EVERYTHING));
 	}
+	if (data.cards.cards > 0) owner.registerDomEvent(el.createEl('button', { text: 'Practice' }), 'click', () => void openPractice(plugin));
 	renderMissingIds(parent.createDiv({ cls: 'spaced-recall-missing' }), owner, plugin);
 }
 
